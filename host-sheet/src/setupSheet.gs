@@ -214,6 +214,32 @@ function generateRelayHeatSheet() {
   CoachToolsCore.generateRelayHeatSheet();
 }
 
+// HS Meet wrapper functions
+function HSMeet_onSetupEvents() {
+  CoachToolsCore.HSMeet_onSetupEvents();
+}
+function HSMeet_onGenerateAll() {
+  CoachToolsCore.HSMeet_onGenerateAll();
+}
+function HSMeet_onGenerateSelectedEvent() {
+  CoachToolsCore.HSMeet_onGenerateSelectedEvent();
+}
+function HSMeet_onToggleLockSelectedEvent() {
+  CoachToolsCore.HSMeet_onToggleLockSelectedEvent();
+}
+function HSMeet_onRegenerateSelectedEvent() {
+  CoachToolsCore.HSMeet_onRegenerateSelectedEvent();
+}
+function HSMeet_onOpenSummary() {
+  CoachToolsCore.HSMeet_onOpenSummary();
+}
+function HSMeet_onCreateMyTeamEntry() {
+  CoachToolsCore.HSMeet_onCreateMyTeamEntry();
+}
+function HSMeet_onCreateBlankOpponentEntries() {
+  CoachToolsCore.HSMeet_onCreateBlankOpponentEntries();
+}
+
 function buildAttendanceSidebar() {
   const t = HtmlService.createTemplateFromFile('AttendanceUI');
   // Default date = today in local time (yyyy-mm-dd)
