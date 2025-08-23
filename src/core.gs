@@ -8228,9 +8228,11 @@ function generateRelayHeatSheet() {
 function HSMeet_onSetupEvents() {
   try {
     HSMeet_buildOrRefreshEventsSheet();
+    HSMeet_buildOrRefreshAssignmentsSheet();
+    HSMeet_buildOrRefreshSummarySheet();
     SpreadsheetApp.getUi().alert(
       'HS Meet Events Setup Complete!',
-      'Created HS Meet Events sheet with 11 standard high school swim meet events.',
+      'Created HS Meet Events, HS Meet Assignments, and HS Swimmer Event Summary sheets.',
       SpreadsheetApp.getUi().ButtonSet.OK
     );
   } catch (e) {
@@ -8276,11 +8278,33 @@ function HSMeet_onRegenerateSelectedEvent() {
 }
 
 function HSMeet_onOpenSummary() {
-  SpreadsheetApp.getUi().alert(
-    'Coming Soon',
-    'Open Swimmer Event Summary - Not yet implemented',
-    SpreadsheetApp.getUi().ButtonSet.OK
-  );
+  try {
+    // Navigate to the HS Swimmer Event Summary sheet
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const summarySheet = ss.getSheetByName('HS Swimmer Event Summary');
+    
+    if (!summarySheet) {
+      SpreadsheetApp.getUi().alert(
+        'Sheet Not Found',
+        'HS Swimmer Event Summary sheet not found. Please run "Setup HS Meet Events" first.',
+        SpreadsheetApp.getUi().ButtonSet.OK
+      );
+      return;
+    }
+    
+    summarySheet.activate();
+    SpreadsheetApp.getUi().alert(
+      'Summary Sheet Opened',
+      'The HS Swimmer Event Summary sheet is now active. Summary will be populated when assignments are generated.',
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
+  } catch (e) {
+    SpreadsheetApp.getUi().alert(
+      'Error',
+      `Failed to open summary sheet: ${e.message}`,
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
+  }
 }
 
 function HSMeet_onCreateMyTeamEntry() {
@@ -8522,4 +8546,119 @@ function HSMeet_buildOrRefreshEventsSheet() {
   eventsSheet.autoResizeColumns(1, headers.length);
 
   console.log(`Set up ${hsEvents.length} HS swim meet events`);
+}
+
+/**
+ * Create or refresh the HS Meet Assignments sheet for machine-generated assignments
+ */
+function HSMeet_buildOrRefreshAssignmentsSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Get or create HS Meet Assignments sheet
+  let assignmentsSheet = ss.getSheetByName('HS Meet Assignments');
+  if (!assignmentsSheet) {
+    assignmentsSheet = ss.insertSheet('HS Meet Assignments');
+  } else {
+    assignmentsSheet.clear();
+  }
+
+  // Set up headers for assignments sheet
+  const headers = [
+    'Event #',
+    'Event Name',
+    'Level',
+    'Gender',
+    'Heat',
+    'Lane',
+    'Swimmer',
+    'Leg 1',
+    'Leg 2',
+    'Leg 3',
+    'Leg 4',
+    'Locked?',
+    'Notes',
+    // Hidden helper columns for validation
+    'IsSwimmerViolation',
+    'IsEventOverflow'
+  ];
+
+  assignmentsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+
+  // Format headers
+  const headerRange = assignmentsSheet.getRange(1, 1, 1, headers.length);
+  headerRange.setBackground('#1c4587');
+  headerRange.setFontColor('#ffffff');
+  headerRange.setFontWeight('bold');
+
+  // Hide helper columns (last 2 columns)
+  assignmentsSheet.hideColumns(headers.length - 1, 2);
+
+  // Set up data validation for Level column
+  const levelRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['V', 'JV'])
+    .setAllowInvalid(false)
+    .setHelpText('V = Varsity, JV = Junior Varsity')
+    .build();
+
+  // Set up data validation for Gender column  
+  const genderRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(['M', 'F'])
+    .setAllowInvalid(false)
+    .setHelpText('M = Male, F = Female')
+    .build();
+
+  // Set up data validation for Locked column
+  const lockedRule = SpreadsheetApp.newDataValidation()
+    .requireCheckbox()
+    .build();
+
+  // Auto-resize visible columns
+  assignmentsSheet.autoResizeColumns(1, headers.length - 2);
+
+  console.log('Set up HS Meet Assignments sheet');
+}
+
+/**
+ * Create or refresh the HS Swimmer Event Summary sheet
+ */
+function HSMeet_buildOrRefreshSummarySheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Get or create HS Swimmer Event Summary sheet
+  let summarySheet = ss.getSheetByName('HS Swimmer Event Summary');
+  if (!summarySheet) {
+    summarySheet = ss.insertSheet('HS Swimmer Event Summary');
+  } else {
+    summarySheet.clear();
+  }
+
+  // Set up headers for summary sheet
+  const headers = [
+    'Swimmer',
+    'Gender',
+    'Grade/Team',
+    '# Individual',
+    '# Relay',
+    'Constraint OK?',
+    'Events List',
+    'Over-Assignments'
+  ];
+
+  summarySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+
+  // Format headers
+  const headerRange = summarySheet.getRange(1, 1, 1, headers.length);
+  headerRange.setBackground('#1c4587');
+  headerRange.setFontColor('#ffffff');
+  headerRange.setFontWeight('bold');
+
+  // Set up data validation for Constraint OK column
+  const constraintRule = SpreadsheetApp.newDataValidation()
+    .requireCheckbox()
+    .build();
+
+  // Auto-resize columns
+  summarySheet.autoResizeColumns(1, headers.length);
+
+  console.log('Set up HS Swimmer Event Summary sheet');
 }
