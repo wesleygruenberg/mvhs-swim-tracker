@@ -1443,11 +1443,14 @@ function setupRelayEvents() {
     // Add section break and non-conventional relays table
     const lastRow = relaySheet.getLastRow();
     const sectionBreakRow = lastRow + 2;
-    
+
     // Section header for non-conventional relays
-    relaySheet.getRange(sectionBreakRow, 1).setValue('NON-CONVENTIONAL RELAYS (Different Leg Counts)');
+    relaySheet
+      .getRange(sectionBreakRow, 1)
+      .setValue('NON-CONVENTIONAL RELAYS (Different Leg Counts)');
     relaySheet.getRange(sectionBreakRow, 1, 1, 8).merge();
-    relaySheet.getRange(sectionBreakRow, 1)
+    relaySheet
+      .getRange(sectionBreakRow, 1)
       .setBackground('#ff6d01')
       .setFontColor('#ffffff')
       .setFontWeight('bold')
@@ -1456,19 +1459,26 @@ function setupRelayEvents() {
     // Non-conventional relay headers
     const nonConvHeaders = [
       'Priority',
-      'Event Name', 
+      'Event Name',
       'Level',
       'Gender',
       'Number of Legs',
       'Stroke Pattern',
       'Distance per Leg',
-      'Active'
+      'Active',
     ];
-    
-    relaySheet.getRange(sectionBreakRow + 1, 1, 1, nonConvHeaders.length).setValues([nonConvHeaders]);
-    
+
+    relaySheet
+      .getRange(sectionBreakRow + 1, 1, 1, nonConvHeaders.length)
+      .setValues([nonConvHeaders]);
+
     // Format non-conventional headers
-    const nonConvHeaderRange = relaySheet.getRange(sectionBreakRow + 1, 1, 1, nonConvHeaders.length);
+    const nonConvHeaderRange = relaySheet.getRange(
+      sectionBreakRow + 1,
+      1,
+      1,
+      nonConvHeaders.length
+    );
     nonConvHeaderRange.setBackground('#e65100');
     nonConvHeaderRange.setFontColor('#ffffff');
     nonConvHeaderRange.setFontWeight('bold');
@@ -1476,28 +1486,64 @@ function setupRelayEvents() {
     // Add sample non-conventional relays
     const nonConvRelays = [
       [19, '350 Free', 'Varsity', 'Both', 3, 'Free-Free-Free', 117, true],
-      [20, 'I-tube', 'Varsity', 'Both', 6, 'Special-Special-Special-Special-Special-Special', 0, true]
+      [
+        20,
+        'I-tube',
+        'Varsity',
+        'Both',
+        6,
+        'Special-Special-Special-Special-Special-Special',
+        0,
+        true,
+      ],
     ];
 
-    relaySheet.getRange(sectionBreakRow + 2, 1, nonConvRelays.length, nonConvHeaders.length).setValues(nonConvRelays);
+    relaySheet
+      .getRange(
+        sectionBreakRow + 2,
+        1,
+        nonConvRelays.length,
+        nonConvHeaders.length
+      )
+      .setValues(nonConvRelays);
 
     // Set up data validation for non-conventional relays
     const nonConvStartRow = sectionBreakRow + 2;
-    
+
     // Priority validation
-    const nonConvPriorityRange = relaySheet.getRange(nonConvStartRow, 1, nonConvRelays.length, 1);
+    const nonConvPriorityRange = relaySheet.getRange(
+      nonConvStartRow,
+      1,
+      nonConvRelays.length,
+      1
+    );
     nonConvPriorityRange.setDataValidation(priorityRule);
 
     // Level validation
-    const nonConvLevelRange = relaySheet.getRange(nonConvStartRow, 3, nonConvRelays.length, 1);
+    const nonConvLevelRange = relaySheet.getRange(
+      nonConvStartRow,
+      3,
+      nonConvRelays.length,
+      1
+    );
     nonConvLevelRange.setDataValidation(levelRule);
 
     // Gender validation
-    const nonConvGenderRange = relaySheet.getRange(nonConvStartRow, 4, nonConvRelays.length, 1);
+    const nonConvGenderRange = relaySheet.getRange(
+      nonConvStartRow,
+      4,
+      nonConvRelays.length,
+      1
+    );
     nonConvGenderRange.setDataValidation(genderRule);
 
     // Number of legs validation (3-8 legs)
-    const legsRange = relaySheet.getRange(nonConvStartRow, 5, nonConvRelays.length, 1);
+    const legsRange = relaySheet.getRange(
+      nonConvStartRow,
+      5,
+      nonConvRelays.length,
+      1
+    );
     const legsRule = SpreadsheetApp.newDataValidation()
       .requireNumberBetween(3, 8)
       .setAllowInvalid(false)
@@ -1506,7 +1552,12 @@ function setupRelayEvents() {
     legsRange.setDataValidation(legsRule);
 
     // Active validation
-    const nonConvActiveRange = relaySheet.getRange(nonConvStartRow, 8, nonConvRelays.length, 1);
+    const nonConvActiveRange = relaySheet.getRange(
+      nonConvStartRow,
+      8,
+      nonConvRelays.length,
+      1
+    );
     nonConvActiveRange.setDataValidation(activeRule);
 
     // Color non-conventional relays
@@ -1523,7 +1574,10 @@ function setupRelayEvents() {
     }
 
     // Auto-resize all columns
-    relaySheet.autoResizeColumns(1, Math.max(headers.length, nonConvHeaders.length));
+    relaySheet.autoResizeColumns(
+      1,
+      Math.max(headers.length, nonConvHeaders.length)
+    );
 
     SpreadsheetApp.getUi().alert(
       'Relay Events Config Created!',
@@ -1569,29 +1623,29 @@ function generateRelayAssignments() {
 
     const configData = relayConfigSheet.getDataRange().getValues();
     const configHeaders = configData[0];
-    
+
     // Parse both conventional and non-conventional relays
     const conventionalRelays = [];
     const nonConventionalRelays = [];
     let foundNonConventionalSection = false;
-    
+
     for (let i = 1; i < configData.length; i++) {
       const row = configData[i];
-      
+
       // Check if we've hit the non-conventional section
       if (row[0] && row[0].toString().includes('NON-CONVENTIONAL RELAYS')) {
         foundNonConventionalSection = true;
         i++; // Skip the header row
         continue;
       }
-      
+
       // Skip empty rows
       if (!row[0] && !row[1]) continue;
-      
+
       // Only process active events
       const activeColumnIndex = foundNonConventionalSection ? 7 : 9;
       if (row[activeColumnIndex] !== true) continue;
-      
+
       if (foundNonConventionalSection) {
         nonConventionalRelays.push({
           type: 'non-conventional',
@@ -1602,7 +1656,7 @@ function generateRelayAssignments() {
           numLegs: row[4],
           strokePattern: row[5],
           distance: row[6],
-          active: row[7]
+          active: row[7],
         });
       } else {
         conventionalRelays.push({
@@ -1617,7 +1671,7 @@ function generateRelayAssignments() {
           stroke4: row[7],
           distance: row[8],
           active: row[9],
-          notes: row[10]
+          notes: row[10],
         });
       }
     }
@@ -1677,14 +1731,16 @@ function generateRelayAssignments() {
       const existingData = resultsSheet.getDataRange().getValues();
       const existingHeaders = existingData[0];
       const lockIndex = existingHeaders.indexOf('Lock');
-      
+
       if (lockIndex !== -1) {
         // Find locked relays to preserve
         for (let i = 1; i < existingData.length; i++) {
           const row = existingData[i];
           if (row[lockIndex] === true) {
             lockedRelays.push(row);
-            console.log(`Preserving locked relay: ${row[0]} ${row[1]} ${row[2]}`);
+            console.log(
+              `Preserving locked relay: ${row[0]} ${row[1]} ${row[2]}`
+            );
           }
         }
       }
@@ -1700,7 +1756,7 @@ function generateRelayAssignments() {
     // Set up headers with support for non-conventional relays
     const headers = [
       'Event',
-      'Level', 
+      'Level',
       'Gender',
       'Lock',
       'Leg 1',
@@ -1738,10 +1794,15 @@ function generateRelayAssignments() {
     resultsSheet.getRange(2, 1, 1, headers.length).setValues([headers]);
 
     // Verify headers were set correctly
-    const actualHeaders = resultsSheet.getRange(2, 1, 1, headers.length).getValues()[0];
+    const actualHeaders = resultsSheet
+      .getRange(2, 1, 1, headers.length)
+      .getValues()[0];
     console.log('Headers set to:', actualHeaders);
     if (actualHeaders[0] !== 'Event') {
-      console.error('WARNING: Event header not set correctly! Expected "Event", got:', actualHeaders[0]);
+      console.error(
+        'WARNING: Event header not set correctly! Expected "Event", got:',
+        actualHeaders[0]
+      );
     }
 
     // Format headers
@@ -1772,106 +1833,120 @@ function generateRelayAssignments() {
           notes,
         } = config;
 
-      // Determine which genders to create relays for
-      const gendersToProcess = getGendersForRelay_(genderConfig);
+        // Determine which genders to create relays for
+        const gendersToProcess = getGendersForRelay_(genderConfig);
 
-      for (const gender of gendersToProcess) {
-        // Get eligible swimmers for this relay
-        const eligibleSwimmers = swimmers.filter(swimmer => {
-          // Level match - be more flexible with level matching
-          const swimmerLevel = swimmer.level.toUpperCase();
-          const relayLevel = level.toUpperCase();
-          if (
-            swimmerLevel !== 'VARSITY' &&
-            swimmerLevel !== 'V' &&
-            swimmerLevel !== 'JV' &&
-            swimmerLevel !== 'JUNIOR VARSITY'
-          ) {
-            return false; // Skip swimmers without clear level
-          }
+        for (const gender of gendersToProcess) {
+          // Get eligible swimmers for this relay
+          const eligibleSwimmers = swimmers.filter(swimmer => {
+            // Level match - be more flexible with level matching
+            const swimmerLevel = swimmer.level.toUpperCase();
+            const relayLevel = level.toUpperCase();
+            if (
+              swimmerLevel !== 'VARSITY' &&
+              swimmerLevel !== 'V' &&
+              swimmerLevel !== 'JV' &&
+              swimmerLevel !== 'JUNIOR VARSITY'
+            ) {
+              return false; // Skip swimmers without clear level
+            }
 
-          // Normalize levels for comparison
-          const normalizedSwimmerLevel =
-            swimmerLevel === 'VARSITY' || swimmerLevel === 'V'
-              ? 'VARSITY'
-              : 'JV';
-          const normalizedRelayLevel = relayLevel.toUpperCase();
+            // Normalize levels for comparison
+            const normalizedSwimmerLevel =
+              swimmerLevel === 'VARSITY' || swimmerLevel === 'V'
+                ? 'VARSITY'
+                : 'JV';
+            const normalizedRelayLevel = relayLevel.toUpperCase();
 
-          // For mixed gender relays or relays marked as "Both" level, allow more flexibility
-          const isFlexibleRelay = gender === 'Mixed' || eventName.toLowerCase().includes('frosh') || eventName.toLowerCase().includes('mixed');
-          
-          if (!isFlexibleRelay && normalizedSwimmerLevel !== normalizedRelayLevel) {
-            return false; // Strict level matching for standard relays
-          }
-          // For flexible relays, allow both JV and Varsity swimmers
+            // For mixed gender relays or relays marked as "Both" level, allow more flexibility
+            const isFlexibleRelay =
+              gender === 'Mixed' ||
+              eventName.toLowerCase().includes('frosh') ||
+              eventName.toLowerCase().includes('mixed');
 
-          // Gender match
-          if (gender === 'Mixed') {
-            return true; // Mixed relays include all genders
-          } else if (gender === 'Men' && swimmer.gender !== 'M') {
-            return false;
-          } else if (gender === 'Women' && swimmer.gender !== 'F') {
-            return false;
-          }
+            if (
+              !isFlexibleRelay &&
+              normalizedSwimmerLevel !== normalizedRelayLevel
+            ) {
+              return false; // Strict level matching for standard relays
+            }
+            // For flexible relays, allow both JV and Varsity swimmers
 
-          return true;
-        });
+            // Gender match
+            if (gender === 'Mixed') {
+              return true; // Mixed relays include all genders
+            } else if (gender === 'Men' && swimmer.gender !== 'M') {
+              return false;
+            } else if (gender === 'Women' && swimmer.gender !== 'F') {
+              return false;
+            }
 
-        console.log(
-          `${eventName} ${gender} ${level}: Found ${eligibleSwimmers.length} eligible swimmers`
-        );
+            return true;
+          });
 
-        // Smart assignment with 4-relay constraint
-        const selectedSwimmers = selectSwimmersForRelay_(
-          eligibleSwimmers,
-          swimmerAssignments,
-          eventName,
-          gender
-        );
-
-        if (selectedSwimmers.length >= 4) {
-          const relayRow = createConventionalRelayRow_(
-            eventName,
-            level,
-            gender,
-            selectedSwimmers,
-            [stroke1, stroke2, stroke3, stroke4],
-            eligibleSwimmers.length
+          console.log(
+            `${eventName} ${gender} ${level}: Found ${eligibleSwimmers.length} eligible swimmers`
           );
 
-          relayResults.push(relayRow);
-
-          // Track assignments
-          selectedSwimmers.slice(0, 4).forEach(swimmer => {
-            if (!swimmerAssignments.has(swimmer.name)) {
-              swimmerAssignments.set(swimmer.name, []);
-            }
-            swimmerAssignments.get(swimmer.name).push(`${eventName} ${gender}`);
-          });
-        } else if (selectedSwimmers.length > 0) {
-          // Partial relay - fill what we can
-          const relayRow = createPartialConventionalRelayRow_(
+          // Smart assignment with 4-relay constraint
+          const selectedSwimmers = selectSwimmersForRelay_(
+            eligibleSwimmers,
+            swimmerAssignments,
             eventName,
-            level,
-            gender,
-            selectedSwimmers,
-            [stroke1, stroke2, stroke3, stroke4]
+            gender
           );
-          relayResults.push(relayRow);
 
-          // Track partial assignments
-          selectedSwimmers.forEach(swimmer => {
-            if (!swimmerAssignments.has(swimmer.name)) {
-              swimmerAssignments.set(swimmer.name, []);
-            }
-            swimmerAssignments.get(swimmer.name).push(`${eventName} ${gender}`);
-          });
-        } else {
-          // No eligible swimmers
-          const relayRow = createEmptyConventionalRelayRow_(eventName, level, gender);
-          relayResults.push(relayRow);
+          if (selectedSwimmers.length >= 4) {
+            const relayRow = createConventionalRelayRow_(
+              eventName,
+              level,
+              gender,
+              selectedSwimmers,
+              [stroke1, stroke2, stroke3, stroke4],
+              eligibleSwimmers.length
+            );
+
+            relayResults.push(relayRow);
+
+            // Track assignments
+            selectedSwimmers.slice(0, 4).forEach(swimmer => {
+              if (!swimmerAssignments.has(swimmer.name)) {
+                swimmerAssignments.set(swimmer.name, []);
+              }
+              swimmerAssignments
+                .get(swimmer.name)
+                .push(`${eventName} ${gender}`);
+            });
+          } else if (selectedSwimmers.length > 0) {
+            // Partial relay - fill what we can
+            const relayRow = createPartialConventionalRelayRow_(
+              eventName,
+              level,
+              gender,
+              selectedSwimmers,
+              [stroke1, stroke2, stroke3, stroke4]
+            );
+            relayResults.push(relayRow);
+
+            // Track partial assignments
+            selectedSwimmers.forEach(swimmer => {
+              if (!swimmerAssignments.has(swimmer.name)) {
+                swimmerAssignments.set(swimmer.name, []);
+              }
+              swimmerAssignments
+                .get(swimmer.name)
+                .push(`${eventName} ${gender}`);
+            });
+          } else {
+            // No eligible swimmers
+            const relayRow = createEmptyConventionalRelayRow_(
+              eventName,
+              level,
+              gender
+            );
+            relayResults.push(relayRow);
+          }
         }
-      }
       } else if (config.type === 'non-conventional') {
         // Handle non-conventional relays
         const {
@@ -1914,9 +1989,15 @@ function generateRelayAssignments() {
             const normalizedRelayLevel = relayLevel.toUpperCase();
 
             // For mixed gender relays or relays marked as "Both" level, allow more flexibility
-            const isFlexibleRelay = gender === 'Mixed' || eventName.toLowerCase().includes('frosh') || eventName.toLowerCase().includes('mixed');
-            
-            if (!isFlexibleRelay && normalizedSwimmerLevel !== normalizedRelayLevel) {
+            const isFlexibleRelay =
+              gender === 'Mixed' ||
+              eventName.toLowerCase().includes('frosh') ||
+              eventName.toLowerCase().includes('mixed');
+
+            if (
+              !isFlexibleRelay &&
+              normalizedSwimmerLevel !== normalizedRelayLevel
+            ) {
               return false; // Strict level matching for standard relays
             }
             // For flexible relays, allow both JV and Varsity swimmers
@@ -1964,7 +2045,9 @@ function generateRelayAssignments() {
               if (!swimmerAssignments.has(swimmer.name)) {
                 swimmerAssignments.set(swimmer.name, []);
               }
-              swimmerAssignments.get(swimmer.name).push(`${eventName} ${gender}`);
+              swimmerAssignments
+                .get(swimmer.name)
+                .push(`${eventName} ${gender}`);
             });
           } else if (selectedSwimmers.length > 0) {
             // Partial relay - fill what we can
@@ -1983,11 +2066,18 @@ function generateRelayAssignments() {
               if (!swimmerAssignments.has(swimmer.name)) {
                 swimmerAssignments.set(swimmer.name, []);
               }
-              swimmerAssignments.get(swimmer.name).push(`${eventName} ${gender}`);
+              swimmerAssignments
+                .get(swimmer.name)
+                .push(`${eventName} ${gender}`);
             });
           } else {
             // No eligible swimmers
-            const relayRow = createEmptyNonConventionalRelayRow_(eventName, level, gender, numLegs);
+            const relayRow = createEmptyNonConventionalRelayRow_(
+              eventName,
+              level,
+              gender,
+              numLegs
+            );
             relayResults.push(relayRow);
           }
         }
@@ -1996,8 +2086,10 @@ function generateRelayAssignments() {
 
     // Add preserved locked relays to the results
     if (lockedRelays.length > 0) {
-      console.log(`Adding ${lockedRelays.length} locked relays back to results`);
-      
+      console.log(
+        `Adding ${lockedRelays.length} locked relays back to results`
+      );
+
       // Make sure locked relays have the correct number of columns to match new structure
       lockedRelays.forEach(lockedRow => {
         if (lockedRow.length < headers.length) {
@@ -2009,15 +2101,16 @@ function generateRelayAssignments() {
         // Ensure Lock column is set to true
         lockedRow[3] = true;
         relayResults.push(lockedRow);
-        
+
         // Track locked relay swimmer assignments
         const event = lockedRow[0];
         const level = lockedRow[1];
         const gender = lockedRow[2];
         const relayName = `${event} (${level} ${gender})`;
-        
+
         // Check all possible leg positions for swimmers
-        for (let i = 4; i < headers.length - 2; i += 2) { // Skip Lock, Total Time, Notes columns
+        for (let i = 4; i < headers.length - 2; i += 2) {
+          // Skip Lock, Total Time, Notes columns
           const swimmer = lockedRow[i];
           if (swimmer && swimmer.toString().trim() !== '') {
             if (!swimmerAssignments.has(swimmer)) {
@@ -2367,7 +2460,12 @@ function formatRelayResults_(sheet, numRows) {
 
   // Apply alternating row colors
   for (let i = 2; i <= numRows; i++) {
-    const rowRange = sheet.getRange(i, 1, 1, Math.max(22, sheet.getLastColumn()));
+    const rowRange = sheet.getRange(
+      i,
+      1,
+      1,
+      Math.max(22, sheet.getLastColumn())
+    );
     if (i % 2 === 0) {
       rowRange.setBackground('#f8f9fa');
     }
@@ -2486,14 +2584,18 @@ function refreshSwimmerAssignmentSummary() {
 
     // Parse relay assignments to rebuild swimmer assignments map
     const swimmerAssignments = new Map();
-    
+
     // Find the actual header row - skip any instructional text at the top
     let headerRowIndex = 0;
     let headers = data[0];
-    
+
     // Check if first row looks like an instruction (contains emoji or very long text)
     const firstCellText = (data[0][0] || '').toString().trim();
-    if (firstCellText.includes('💡') || firstCellText.length > 50 || !firstCellText.includes('Event')) {
+    if (
+      firstCellText.includes('💡') ||
+      firstCellText.length > 50 ||
+      !firstCellText.includes('Event')
+    ) {
       headerRowIndex = 1;
       headers = data[1];
     }
@@ -2548,7 +2650,16 @@ function refreshSwimmerAssignmentSummary() {
       const relayName = `${event} (${level} ${gender})`;
 
       // Add each swimmer to their assignments - handle up to 8 legs
-      [leg1Index, leg2Index, leg3Index, leg4Index, leg5Index, leg6Index, leg7Index, leg8Index].forEach(legIndex => {
+      [
+        leg1Index,
+        leg2Index,
+        leg3Index,
+        leg4Index,
+        leg5Index,
+        leg6Index,
+        leg7Index,
+        leg8Index,
+      ].forEach(legIndex => {
         if (legIndex !== -1 && row[legIndex]) {
           const swimmer = row[legIndex].toString().trim();
           if (swimmer && swimmer !== '') {
@@ -2597,7 +2708,7 @@ function refreshSwimmerAssignmentSummary() {
 function validateRelayAssignmentsHeaders() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName('Relay Assignments');
-  
+
   if (!sheet) {
     console.log('No Relay Assignments sheet found');
     return false;
@@ -2605,7 +2716,7 @@ function validateRelayAssignmentsHeaders() {
 
   const expectedHeaders = [
     'Event',
-    'Level', 
+    'Level',
     'Gender',
     'Lock',
     'Leg 1',
@@ -2644,8 +2755,10 @@ function validateRelayAssignmentsHeaders() {
   } else if (row2[0] === 'Event') {
     headerRow = 2;
   } else {
-    console.log('Headers need fixing - Event header not found in expected location');
-    
+    console.log(
+      'Headers need fixing - Event header not found in expected location'
+    );
+
     // Try to find headers by looking for "Leg 1" pattern
     if (row1.includes('Leg 1')) {
       headerRow = 1;
@@ -2658,16 +2771,18 @@ function validateRelayAssignmentsHeaders() {
 
     // Fix the headers
     console.log('Fixing headers at row', headerRow);
-    sheet.getRange(headerRow, 1, 1, expectedHeaders.length).setValues([expectedHeaders]);
-    
+    sheet
+      .getRange(headerRow, 1, 1, expectedHeaders.length)
+      .setValues([expectedHeaders]);
+
     const ui = SpreadsheetApp.getUi();
     ui.alert(
       'Headers Fixed',
       'The "Event" header was missing from your Relay Assignments sheet and has been restored. ' +
-      'This should fix any issues with creating relay entry sheets.',
+        'This should fix any issues with creating relay entry sheets.',
       ui.ButtonSet.OK
     );
-    
+
     return true;
   }
 
@@ -2725,10 +2840,10 @@ function selectSwimmersForRelay_(
 
   // Use preferred swimmers first, then fill remaining spots with any available swimmers
   const selectedSwimmers = [];
-  
+
   // Add swimmers under 4-relay limit first
   selectedSwimmers.push(...preferredSwimmers.slice(0, 4));
-  
+
   // If we need more swimmers and don't have enough under the limit, add more
   if (selectedSwimmers.length < 4) {
     const remainingNeeded = 4 - selectedSwimmers.length;
@@ -2907,11 +3022,13 @@ function setupRelayValidationFormatting_(sheet, numRows) {
     swimmerColumns.forEach(col => {
       // Create a formula that counts how many times this swimmer appears in the entire sheet
       const cellRef = sheet.getRange(row, col).getA1Notation();
-      const countRefs = swimmerColumns.map(c => {
-        const columnLetter = String.fromCharCode(64 + c); // Convert column number to letter
-        return `COUNTIF(${columnLetter}3:${columnLetter}1000,${cellRef})`;
-      }).join('+');
-      
+      const countRefs = swimmerColumns
+        .map(c => {
+          const columnLetter = String.fromCharCode(64 + c); // Convert column number to letter
+          return `COUNTIF(${columnLetter}3:${columnLetter}1000,${cellRef})`;
+        })
+        .join('+');
+
       const formula = `=AND(${cellRef}<>"", ${countRefs}>4)`;
 
       const rule = SpreadsheetApp.newConditionalFormatRule()
@@ -3966,15 +4083,40 @@ function setupCoachToolsMenu() {
         .addItem('⚙️ Setup Team Relay Meet Config', 'setupTeamRelayMeetConfig')
         .addItem('🏊‍♂️ Setup Relay Events Config', 'setupRelayEvents')
         .addSeparator()
-        .addItem('🏊‍♀️ Generate Smart Relay Assignments', 'generateRelayAssignments')
-        .addItem('📊 Refresh Swimmer Assignment Summary', 'refreshSwimmerAssignmentSummary')
+        .addItem(
+          '🏊‍♀️ Generate Smart Relay Assignments',
+          'generateRelayAssignments'
+        )
+        .addItem(
+          '📊 Refresh Swimmer Assignment Summary',
+          'refreshSwimmerAssignmentSummary'
+        )
         .addItem('🔧 Validate Relay Headers', 'validateRelayAssignmentsHeaders')
         .addSeparator()
         .addItem('📋 Create My Relay Entry Sheet', 'createMyRelayEntrySheet')
-        .addItem('📋 Create Blank Relay Entry Sheets', 'createBlankRelayEntrySheets')
+        .addItem(
+          '📋 Create Blank Relay Entry Sheets',
+          'createBlankRelayEntrySheets'
+        )
         .addSeparator()
         .addItem('🏊 Setup Lane Assignments', 'setupLaneAssignments')
         .addItem('📄 Generate Relay Heat Sheet', 'generateRelayHeatSheet')
+    )
+    .addSubMenu(
+      ui
+        .createMenu('HS Swim Meet')
+        .addItem('⚙️ Setup HS Meet Events (create/refresh tabs)', 'HSMeet_onSetupEvents')
+        .addSeparator()
+        .addItem('🏊‍♀️ Generate Smart Assignments (All Unlocked)', 'HSMeet_onGenerateAll')
+        .addItem('🏊‍♂️ Generate Smart Assignments (Selected Event)', 'HSMeet_onGenerateSelectedEvent')
+        .addSeparator()
+        .addItem('🔒 Toggle Lock (Selected Event)', 'HSMeet_onToggleLockSelectedEvent')
+        .addItem('🔄 Regenerate (Selected Event, Unlocked Rows Only)', 'HSMeet_onRegenerateSelectedEvent')
+        .addSeparator()
+        .addItem('📊 Open Swimmer Event Summary', 'HSMeet_onOpenSummary')
+        .addSeparator()
+        .addItem('📋 Create My Team Entry Sheet', 'HSMeet_onCreateMyTeamEntry')
+        .addItem('📋 Create Blank Entry Sheets for Other Schools', 'HSMeet_onCreateBlankOpponentEntries')
     )
     .addSubMenu(
       ui
@@ -6918,60 +7060,73 @@ function include(filename) {
  */
 function normalizeLevel_(level) {
   if (!level) return 'Varsity'; // Default fallback
-  
+
   const levelStr = level.toString().toUpperCase().trim();
-  
+
   if (levelStr === 'V' || levelStr === 'VARSITY') {
     return 'Varsity';
   } else if (levelStr === 'JV' || levelStr === 'JUNIOR VARSITY') {
     return 'JV';
   }
-  
+
   // If it doesn't match known patterns, try to detect from content
   if (levelStr.includes('JV') || levelStr.includes('JUNIOR')) {
     return 'JV';
   }
-  
+
   // Default to Varsity if unclear
   return 'Varsity';
 }
 
-function createConventionalRelayRow_(eventName, level, gender, selectedSwimmers, strokes, eligibleCount) {
+function createConventionalRelayRow_(
+  eventName,
+  level,
+  gender,
+  selectedSwimmers,
+  strokes,
+  eligibleCount
+) {
   const relayRow = new Array(22).fill(''); // Initialize array with 22 elements
   relayRow[0] = eventName;
   relayRow[1] = normalizeLevel_(level); // Normalize level to ensure validation compliance
   relayRow[2] = gender;
   relayRow[3] = false; // Lock checkbox
-  
+
   // Fill first 4 legs for conventional relays
   for (let i = 0; i < 4 && i < selectedSwimmers.length; i++) {
     relayRow[4 + i * 2] = selectedSwimmers[i].name; // Swimmer name
     relayRow[5 + i * 2] = getTentativeTime_(selectedSwimmers[i], strokes[i]); // Time
   }
-  
+
   relayRow[20] = 'TBD'; // Total Time
   relayRow[21] = `Smart-assigned (${eligibleCount} eligible)`; // Notes
-  
+
   return relayRow;
 }
 
-function createPartialConventionalRelayRow_(eventName, level, gender, selectedSwimmers, strokes) {
+function createPartialConventionalRelayRow_(
+  eventName,
+  level,
+  gender,
+  selectedSwimmers,
+  strokes
+) {
   const relayRow = new Array(22).fill(''); // Initialize array with 22 elements
   relayRow[0] = eventName;
   relayRow[1] = normalizeLevel_(level); // Normalize level to ensure validation compliance
   relayRow[1] = level;
   relayRow[2] = gender;
   relayRow[3] = false; // Lock checkbox
-  
+
   // Fill available swimmers
   for (let i = 0; i < Math.min(4, selectedSwimmers.length); i++) {
     relayRow[4 + i * 2] = selectedSwimmers[i].name;
     relayRow[5 + i * 2] = getTentativeTime_(selectedSwimmers[i], strokes[i]);
   }
-  
+
   relayRow[20] = 'TBD';
   relayRow[21] = `Partial: ${selectedSwimmers.length}/4 (many swimmers at 4-relay limit)`;
-  
+
   return relayRow;
 }
 
@@ -6983,49 +7138,68 @@ function createEmptyConventionalRelayRow_(eventName, level, gender) {
   relayRow[3] = false; // Lock checkbox
   relayRow[20] = 'TBD';
   relayRow[21] = 'No available swimmers (all at 4-relay limit)';
-  
+
   return relayRow;
 }
 
-function createNonConventionalRelayRow_(eventName, level, gender, selectedSwimmers, numLegs, strokePattern, eligibleCount) {
+function createNonConventionalRelayRow_(
+  eventName,
+  level,
+  gender,
+  selectedSwimmers,
+  numLegs,
+  strokePattern,
+  eligibleCount
+) {
   const relayRow = new Array(22).fill('');
   relayRow[0] = eventName;
   relayRow[1] = normalizeLevel_(level); // Normalize level to ensure validation compliance
   relayRow[2] = gender;
   relayRow[3] = false; // Lock checkbox
-  
+
   // Fill legs based on numLegs
   for (let i = 0; i < numLegs && i < selectedSwimmers.length; i++) {
     relayRow[4 + i * 2] = selectedSwimmers[i].name;
     relayRow[5 + i * 2] = getTentativeTime_(selectedSwimmers[i], 'Free'); // Default to Free for now
   }
-  
+
   relayRow[20] = 'TBD';
   relayRow[21] = `${numLegs}-leg relay: Smart-assigned (${eligibleCount} eligible)`;
-  
+
   return relayRow;
 }
 
-function createPartialNonConventionalRelayRow_(eventName, level, gender, selectedSwimmers, numLegs) {
+function createPartialNonConventionalRelayRow_(
+  eventName,
+  level,
+  gender,
+  selectedSwimmers,
+  numLegs
+) {
   const relayRow = new Array(22).fill('');
   relayRow[0] = eventName;
   relayRow[1] = normalizeLevel_(level); // Normalize level to ensure validation compliance
   relayRow[2] = gender;
   relayRow[3] = false; // Lock checkbox
-  
+
   // Fill available swimmers
   for (let i = 0; i < selectedSwimmers.length; i++) {
     relayRow[4 + i * 2] = selectedSwimmers[i].name;
     relayRow[5 + i * 2] = getTentativeTime_(selectedSwimmers[i], 'Free');
   }
-  
+
   relayRow[20] = 'TBD';
   relayRow[21] = `Partial ${numLegs}-leg: ${selectedSwimmers.length}/${numLegs} (swimmers at 4-relay limit)`;
-  
+
   return relayRow;
 }
 
-function createEmptyNonConventionalRelayRow_(eventName, level, gender, numLegs) {
+function createEmptyNonConventionalRelayRow_(
+  eventName,
+  level,
+  gender,
+  numLegs
+) {
   const relayRow = new Array(22).fill('');
   relayRow[0] = eventName;
   relayRow[1] = normalizeLevel_(level); // Normalize level to ensure validation compliance
@@ -7033,11 +7207,17 @@ function createEmptyNonConventionalRelayRow_(eventName, level, gender, numLegs) 
   relayRow[3] = false; // Lock checkbox
   relayRow[20] = 'TBD';
   relayRow[21] = `${numLegs}-leg relay: No available swimmers (all at 4-relay limit)`;
-  
+
   return relayRow;
 }
 
-function selectSwimmersForNonConventionalRelay_(eligibleSwimmers, swimmerAssignments, eventName, gender, numLegs) {
+function selectSwimmersForNonConventionalRelay_(
+  eligibleSwimmers,
+  swimmerAssignments,
+  eventName,
+  gender,
+  numLegs
+) {
   // First try swimmers who are under the 4-relay limit
   const preferredSwimmers = eligibleSwimmers.filter(swimmer => {
     const currentAssignments = swimmerAssignments.get(swimmer.name) || [];
@@ -7048,23 +7228,27 @@ function selectSwimmersForNonConventionalRelay_(eligibleSwimmers, swimmerAssignm
   const sortedSwimmers = [...eligibleSwimmers].sort((a, b) => {
     const aAssignments = (swimmerAssignments.get(a.name) || []).length;
     const bAssignments = (swimmerAssignments.get(b.name) || []).length;
-    
+
     if (aAssignments !== bAssignments) {
       return aAssignments - bAssignments; // Fewer assignments first
     }
-    
+
     // If same assignment count, sort by best freestyle time
-    const aTime = parseTimeToSeconds_(a.personalRecords?.['50 Free'] || '99:99.99');
-    const bTime = parseTimeToSeconds_(b.personalRecords?.['50 Free'] || '99:99.99');
+    const aTime = parseTimeToSeconds_(
+      a.personalRecords?.['50 Free'] || '99:99.99'
+    );
+    const bTime = parseTimeToSeconds_(
+      b.personalRecords?.['50 Free'] || '99:99.99'
+    );
     return aTime - bTime;
   });
 
   // Use preferred swimmers first, then fill remaining spots with any available swimmers
   const selectedSwimmers = [];
-  
+
   // Add swimmers under 4-relay limit first
   selectedSwimmers.push(...preferredSwimmers.slice(0, numLegs));
-  
+
   // If we need more swimmers and don't have enough under the limit, add more
   if (selectedSwimmers.length < numLegs) {
     const remainingNeeded = numLegs - selectedSwimmers.length;
@@ -7089,17 +7273,16 @@ function refreshAllRelayAssignments() {
     // First refresh the swimmer assignment summary
     console.log('Refreshing swimmer assignment summary...');
     refreshSwimmerAssignmentSummary();
-    
+
     // Then create/update the relay entry sheet
     console.log('Creating My Relay Entry sheet...');
     createMyRelayEntrySheet();
-    
+
     SpreadsheetApp.getUi().alert(
       'Success!',
       'Refreshed all relay assignments:\n\n✅ Updated Swimmer Assignment Summary\n✅ Updated My Relay Entry Sheet\n\nAll relay data is now current.',
       SpreadsheetApp.getUi().ButtonSet.OK
     );
-    
   } catch (e) {
     SpreadsheetApp.getUi().alert(
       'Error',
@@ -7115,11 +7298,11 @@ function refreshAllRelayAssignments() {
  */
 function createMyRelayEntrySheet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
+
   try {
     // First, validate and fix relay assignments headers if needed
     validateRelayAssignmentsHeaders();
-    
+
     // Check if Swimmers sheet exists
     const swimmersSheet = ss.getSheetByName('Swimmers');
     if (!swimmersSheet) {
@@ -7163,12 +7346,15 @@ function createMyRelayEntrySheet() {
     const relayData = relaySheet.getDataRange().getValues();
     let relayHeaders;
     let relayDataStart = 1;
-    
+
     console.log('DEBUG: Relay sheet has', relayData.length, 'rows');
     console.log('DEBUG: First row:', relayData[0]);
-    
+
     // Check if sheet is empty
-    if (relayData.length === 0 || (relayData.length === 1 && relayData[0].every(cell => !cell))) {
+    if (
+      relayData.length === 0 ||
+      (relayData.length === 1 && relayData[0].every(cell => !cell))
+    ) {
       SpreadsheetApp.getUi().alert(
         'Empty Relay Assignments',
         'The Relay Assignments sheet appears to be empty. Please run "Generate Smart Relay Assignments" first.',
@@ -7176,7 +7362,7 @@ function createMyRelayEntrySheet() {
       );
       return;
     }
-    
+
     // Skip instruction row if present
     if (relayData[0][0] && relayData[0][0].toString().includes('💡')) {
       relayHeaders = relayData[1];
@@ -7187,7 +7373,7 @@ function createMyRelayEntrySheet() {
 
     // Build swimmer assignments map
     const swimmerEventMap = new Map();
-    
+
     // Find leg columns in relay data
     const legColumns = [];
     for (let i = 0; i < relayHeaders.length; i++) {
@@ -7196,34 +7382,36 @@ function createMyRelayEntrySheet() {
         legColumns.push(i);
       }
     }
-    
-    const eventIndex = relayHeaders.findIndex(h => (h || '').toString().trim() === 'Event');
-    
+
+    const eventIndex = relayHeaders.findIndex(
+      h => (h || '').toString().trim() === 'Event'
+    );
+
     // If "Event" column not found, assume first column contains events
     const actualEventIndex = eventIndex !== -1 ? eventIndex : 0;
-    
+
     console.log('DEBUG: Found leg columns:', legColumns);
     console.log('DEBUG: Event column index:', eventIndex);
     console.log('DEBUG: Using event index:', actualEventIndex);
-    
+
     // Check if we found the required columns
     if (legColumns.length === 0) {
       SpreadsheetApp.getUi().alert(
-        'Invalid Relay Assignments Sheet', 
+        'Invalid Relay Assignments Sheet',
         'Could not find any "Leg" columns in Relay Assignments sheet. Please regenerate relay assignments.',
         SpreadsheetApp.getUi().ButtonSet.OK
       );
       return;
     }
-    
+
     // Process relay assignments
     for (let i = relayDataStart; i < relayData.length; i++) {
       const row = relayData[i];
       const event = row[eventIndex];
       if (!event) continue;
-      
+
       console.log('DEBUG: Processing event:', event);
-      
+
       // Check each leg for swimmers
       legColumns.forEach(legCol => {
         const swimmer = row[legCol];
@@ -7246,10 +7434,24 @@ function createMyRelayEntrySheet() {
 
     // Set up the relay entry sheet structure based on the CSV
     const relayEvents = [
-      '200 Medley', '200 Medley JV', '350 Free', '200 Fly', '200 Fly JV',
-      '200 Breast', '200 Breast JV', '200 Free', '200 Free JV', '400 IM',
-      '400 IM JV', 'I-tube', '200 Back', '200 Back JV', '400 Free',
-      '400 Free JV', '200 Medley Co-ed', '200 Free Frosh'
+      '200 Medley',
+      '200 Medley JV',
+      '350 Free',
+      '200 Fly',
+      '200 Fly JV',
+      '200 Breast',
+      '200 Breast JV',
+      '200 Free',
+      '200 Free JV',
+      '400 IM',
+      '400 IM JV',
+      'I-tube',
+      '200 Back',
+      '200 Back JV',
+      '400 Free',
+      '400 Free JV',
+      '200 Medley Co-ed',
+      '200 Free Frosh',
     ];
 
     // Team name header - don't merge to avoid freeze conflicts
@@ -7259,7 +7461,8 @@ function createMyRelayEntrySheet() {
     // Column headers
     const headers = ['Swimmer Name', 'Grade'].concat(relayEvents);
     entrySheet.getRange(2, 1, 1, headers.length).setValues([headers]);
-    entrySheet.getRange(2, 1, 1, headers.length)
+    entrySheet
+      .getRange(2, 1, 1, headers.length)
       .setBackground('#0d47a1')
       .setFontColor('#ffffff')
       .setFontWeight('bold');
@@ -7267,15 +7470,15 @@ function createMyRelayEntrySheet() {
     // Separate girls and boys
     const girls = [];
     const boys = [];
-    
+
     for (let i = 1; i < swimmersData.length; i++) {
       const row = swimmersData[i];
       const name = row[nameIndex];
       const gender = row[genderIndex];
       const gradYear = row[gradeIndex];
-      
+
       if (!name) continue;
-      
+
       // Calculate grade: 13 - (graduation year - current year)
       const currentYear = new Date().getFullYear();
       let grade = '';
@@ -7286,18 +7489,19 @@ function createMyRelayEntrySheet() {
           grade = calculatedGrade.toString();
         }
       }
-      
+
       const swimmerRow = [name, grade];
-      
+
       // Add X's for events this swimmer is assigned to
       relayEvents.forEach(event => {
-        const hasEvent = swimmerEventMap.has(name) && swimmerEventMap.get(name).has(event);
+        const hasEvent =
+          swimmerEventMap.has(name) && swimmerEventMap.get(name).has(event);
         if (hasEvent) {
           console.log('DEBUG: Found match for', name, 'in event', event);
         }
         swimmerRow.push(hasEvent ? 'X' : '');
       });
-      
+
       if (gender === 'F') {
         girls.push(swimmerRow);
       } else {
@@ -7311,7 +7515,7 @@ function createMyRelayEntrySheet() {
       const bLast = b[0].split(' ').pop() || '';
       return aLast.localeCompare(bLast);
     };
-    
+
     girls.sort(sortByLastName);
     boys.sort(sortByLastName);
 
@@ -7323,7 +7527,9 @@ function createMyRelayEntrySheet() {
     currentRow++;
 
     if (girls.length > 0) {
-      entrySheet.getRange(currentRow, 1, girls.length, headers.length).setValues(girls);
+      entrySheet
+        .getRange(currentRow, 1, girls.length, headers.length)
+        .setValues(girls);
       currentRow += girls.length;
     }
 
@@ -7332,7 +7538,8 @@ function createMyRelayEntrySheet() {
 
     // Add column headers again for boys section
     entrySheet.getRange(currentRow, 1, 1, headers.length).setValues([headers]);
-    entrySheet.getRange(currentRow, 1, 1, headers.length)
+    entrySheet
+      .getRange(currentRow, 1, 1, headers.length)
       .setBackground('#0d47a1')
       .setFontColor('#ffffff')
       .setFontWeight('bold');
@@ -7344,12 +7551,14 @@ function createMyRelayEntrySheet() {
     currentRow++;
 
     if (boys.length > 0) {
-      entrySheet.getRange(currentRow, 1, boys.length, headers.length).setValues(boys);
+      entrySheet
+        .getRange(currentRow, 1, boys.length, headers.length)
+        .setValues(boys);
     }
 
     // Format the sheet
     entrySheet.setColumnWidth(1, 150); // Swimmer Name
-    entrySheet.setColumnWidth(2, 60);  // Grade
+    entrySheet.setColumnWidth(2, 60); // Grade
     for (let i = 3; i <= headers.length; i++) {
       entrySheet.setColumnWidth(i, 80); // Event columns
     }
@@ -7363,7 +7572,6 @@ function createMyRelayEntrySheet() {
       `My Relay Entry sheet created with ${girls.length} girls and ${boys.length} boys.\n\nSwimmers are marked with X for their assigned relay events.`,
       SpreadsheetApp.getUi().ButtonSet.OK
     );
-
   } catch (e) {
     SpreadsheetApp.getUi().alert(
       'Error',
@@ -7380,52 +7588,51 @@ function createMyRelayEntrySheet() {
 function setupTeamRelayMeetConfig() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let configSheet = ss.getSheetByName('Team Relay Meet Config');
-  
+
   if (!configSheet) {
     configSheet = ss.insertSheet('Team Relay Meet Config');
-    
+
     // Set up headers
-    const headers = [
-      'Team Name',
-      'Girls Count',
-      'Boys Count'
-    ];
-    
+    const headers = ['Team Name', 'Girls Count', 'Boys Count'];
+
     configSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    
+
     // Add default teams
     const defaultTeams = [
       ['Team 1', 30, 30],
       ['Team 2', 30, 30],
       ['Team 3', 30, 30],
       ['Team 4', 30, 30],
-      ['Team 5', 30, 30]
+      ['Team 5', 30, 30],
     ];
-    
+
     configSheet.getRange(2, 1, defaultTeams.length, 3).setValues(defaultTeams);
-    
+
     // Format headers
     const headerRange = configSheet.getRange(1, 1, 1, headers.length);
     headerRange.setBackground('#0d47a1');
     headerRange.setFontColor('#ffffff');
     headerRange.setFontWeight('bold');
-    
+
     // Auto-resize columns
     configSheet.autoResizeColumns(1, headers.length);
-    
+
     // Add instruction
     configSheet.getRange(defaultTeams.length + 3, 1, 1, 3).merge();
-    configSheet.getRange(defaultTeams.length + 3, 1).setValue(
-      '💡 Modify team names and swimmer counts above. Use "Create Blank Relay Entry Sheets" to generate sheets based on this configuration.'
-    );
-    configSheet.getRange(defaultTeams.length + 3, 1)
+    configSheet
+      .getRange(defaultTeams.length + 3, 1)
+      .setValue(
+        '💡 Modify team names and swimmer counts above. Use "Create Blank Relay Entry Sheets" to generate sheets based on this configuration.'
+      );
+    configSheet
+      .getRange(defaultTeams.length + 3, 1)
       .setBackground('#e3f2fd')
       .setFontStyle('italic')
       .setWrap(true);
-      
+
     console.log('Created Team Relay Meet Config sheet with default teams');
   }
-  
+
   return configSheet;
 }
 
@@ -7435,41 +7642,41 @@ function setupTeamRelayMeetConfig() {
 function getTeamConfigurations() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const configSheet = ss.getSheetByName('Team Relay Meet Config');
-  
+
   if (!configSheet) {
     // Create the config sheet if it doesn't exist
     setupTeamRelayMeetConfig();
     return getTeamConfigurations(); // Recursive call to get the data
   }
-  
+
   const data = configSheet.getDataRange().getValues();
   const headers = data[0];
   const teams = [];
-  
+
   // Parse team data (skip header row)
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     const teamName = row[0];
     const girlsCount = row[1] || 30;
     const boysCount = row[2] || 30;
-    
+
     // Skip empty rows
     if (!teamName || teamName.toString().trim() === '') {
       continue;
     }
-    
+
     // Skip instruction rows
     if (teamName.toString().includes('💡')) {
       continue;
     }
-    
+
     teams.push({
       name: teamName.toString().trim(),
       girlsCount: parseInt(girlsCount) || 30,
-      boysCount: parseInt(boysCount) || 30
+      boysCount: parseInt(boysCount) || 30,
     });
   }
-  
+
   return teams;
 }
 
@@ -7478,12 +7685,12 @@ function getTeamConfigurations() {
  */
 function createBlankRelayEntrySheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
+
   try {
     // Ensure Team Relay Meet Config exists and get team configurations
     setupTeamRelayMeetConfig();
     const teamConfigs = getTeamConfigurations();
-    
+
     if (teamConfigs.length === 0) {
       SpreadsheetApp.getUi().alert(
         'No Teams Configured',
@@ -7492,45 +7699,62 @@ function createBlankRelayEntrySheets() {
       );
       return;
     }
-    
+
     // Set up the relay entry sheet structure
     const relayEvents = [
-      '200 Medley', '200 Medley JV', '350 Free', '200 Fly', '200 Fly JV',
-      '200 Breast', '200 Breast JV', '200 Free', '200 Free JV', '400 IM',
-      '400 IM JV', 'I-tube', '200 Back', '200 Back JV', '400 Free',
-      '400 Free JV', '200 Medley Co-ed', '200 Free Frosh'
+      '200 Medley',
+      '200 Medley JV',
+      '350 Free',
+      '200 Fly',
+      '200 Fly JV',
+      '200 Breast',
+      '200 Breast JV',
+      '200 Free',
+      '200 Free JV',
+      '400 IM',
+      '400 IM JV',
+      'I-tube',
+      '200 Back',
+      '200 Back JV',
+      '400 Free',
+      '400 Free JV',
+      '200 Medley Co-ed',
+      '200 Free Frosh',
     ];
 
     const headers = ['Swimmer Name', 'Grade'].concat(relayEvents);
-    
+
     const createdSheets = [];
     const skippedSheets = [];
-    
+
     teamConfigs.forEach(teamConfig => {
       const teamName = teamConfig.name;
       const girlsCount = teamConfig.girlsCount;
       const boysCount = teamConfig.boysCount;
-      
+
       // Check if sheet already exists
       let sheet = ss.getSheetByName(teamName);
       if (sheet) {
         // Update the existing sheet's team name in the header
         sheet.getRange(1, 1).setValue(`Team Name: ${teamName}`);
         skippedSheets.push(teamName);
-        console.log(`Sheet "${teamName}" already exists - updated team name only`);
+        console.log(
+          `Sheet "${teamName}" already exists - updated team name only`
+        );
         return; // Skip to next team
       }
-      
+
       // Create new sheet
       sheet = ss.insertSheet(teamName);
-      
+
       // Team name header - don't merge to avoid freeze conflicts
       sheet.getRange(1, 1).setValue(`Team Name: ${teamName}`);
       sheet.getRange(1, 1).setBackground('#e3f2fd').setFontWeight('bold');
 
       // Column headers
       sheet.getRange(2, 1, 1, headers.length).setValues([headers]);
-      sheet.getRange(2, 1, 1, headers.length)
+      sheet
+        .getRange(2, 1, 1, headers.length)
         .setBackground('#0d47a1')
         .setFontColor('#ffffff')
         .setFontWeight('bold');
@@ -7541,15 +7765,18 @@ function createBlankRelayEntrySheets() {
 
       // Add blank rows for girls
       for (let i = 4; i < 4 + girlsCount; i++) {
-        sheet.getRange(i, 1, 1, headers.length).setValues([Array(headers.length).fill('')]);
+        sheet
+          .getRange(i, 1, 1, headers.length)
+          .setValues([Array(headers.length).fill('')]);
       }
 
       // Calculate row for boys section header (after girls + buffer)
       const boysHeaderRow = 4 + girlsCount + 5; // 5 row buffer
-      
+
       // Add column headers again for boys section
       sheet.getRange(boysHeaderRow, 1, 1, headers.length).setValues([headers]);
-      sheet.getRange(boysHeaderRow, 1, 1, headers.length)
+      sheet
+        .getRange(boysHeaderRow, 1, 1, headers.length)
         .setBackground('#0d47a1')
         .setFontColor('#ffffff')
         .setFontWeight('bold');
@@ -7560,19 +7787,23 @@ function createBlankRelayEntrySheets() {
 
       // Add blank rows for boys
       for (let i = boysHeaderRow + 2; i < boysHeaderRow + 2 + boysCount; i++) {
-        sheet.getRange(i, 1, 1, headers.length).setValues([Array(headers.length).fill('')]);
+        sheet
+          .getRange(i, 1, 1, headers.length)
+          .setValues([Array(headers.length).fill('')]);
       }
 
       // Set up freeze panes (first 2 columns)
       sheet.setFrozenColumns(2);
-      
+
       // Auto-resize columns for readability
       sheet.autoResizeColumns(1, 2);
-      
+
       createdSheets.push(teamName);
-      console.log(`Created blank relay entry sheet for ${teamName} (${girlsCount} girls, ${boysCount} boys)`);
+      console.log(
+        `Created blank relay entry sheet for ${teamName} (${girlsCount} girls, ${boysCount} boys)`
+      );
     });
-    
+
     // Show summary to user
     let message = '';
     if (createdSheets.length > 0) {
@@ -7582,13 +7813,17 @@ function createBlankRelayEntrySheets() {
       message += `⚠️ Updated team names for ${skippedSheets.length} existing sheets:\n${skippedSheets.join(', ')}\n\n`;
     }
     message += `💡 Configure team names and swimmer counts in the "Team Relay Meet Config" sheet.`;
-    
-    SpreadsheetApp.getUi().alert('Relay Entry Sheets', message, SpreadsheetApp.getUi().ButtonSet.OK);
+
+    SpreadsheetApp.getUi().alert(
+      'Relay Entry Sheets',
+      message,
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
   } catch (error) {
     console.error('Error creating blank relay entry sheets:', error);
     SpreadsheetApp.getUi().alert(
-      'Error', 
-      'Failed to create relay entry sheets: ' + error.message, 
+      'Error',
+      'Failed to create relay entry sheets: ' + error.message,
       SpreadsheetApp.getUi().ButtonSet.OK
     );
   }
@@ -7600,13 +7835,13 @@ function createBlankRelayEntrySheets() {
 function setupLaneAssignments() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let laneSheet = ss.getSheetByName('Lane Assignments');
-  
+
   // Get team names from Team Relay Meet Config
   const teamConfigs = getTeamConfigurations();
   console.log('Team configs found:', teamConfigs);
   const teamNames = teamConfigs.map(config => config.teamName);
   console.log('Team names extracted:', teamNames);
-  
+
   if (teamNames.length === 0) {
     SpreadsheetApp.getUi().alert(
       'No Team Configuration Found',
@@ -7615,48 +7850,76 @@ function setupLaneAssignments() {
     );
     return;
   }
-  
+
   if (!laneSheet) {
     laneSheet = ss.insertSheet('Lane Assignments');
-    
+
     // Set up headers based on team configuration
     const headers = ['Event #', 'Event Name', ...teamNames];
     laneSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-    
+
     // Add sample data with dynamic lane assignments (cycling through teams)
     const sampleData = [
       [1, '200 Medley Relay', ...generateLaneAssignments(teamNames.length)],
-      [2, 'JV 200 Medley Relay', ...generateLaneAssignments(teamNames.length, 1)],
+      [
+        2,
+        'JV 200 Medley Relay',
+        ...generateLaneAssignments(teamNames.length, 1),
+      ],
       [3, '350 Free Relay', ...generateLaneAssignments(teamNames.length, 3)],
       [4, '200 Fly Relay', ...generateLaneAssignments(teamNames.length, 4)],
       [5, 'JV 200 Fly Relay', ...generateLaneAssignments(teamNames.length, 0)],
       [6, '200 Breast Relay', ...generateLaneAssignments(teamNames.length, 2)],
-      [7, 'JV 200 Breast Relay', ...generateLaneAssignments(teamNames.length, 3)],
+      [
+        7,
+        'JV 200 Breast Relay',
+        ...generateLaneAssignments(teamNames.length, 3),
+      ],
       [8, '200 Free Relay', ...generateLaneAssignments(teamNames.length, 4)],
       [9, 'JV 200 Free Relay', ...generateLaneAssignments(teamNames.length, 1)],
       [10, '400 IM Relay', ...generateLaneAssignments(teamNames.length, 2)],
       [11, 'JV 400 IM Relay', ...generateLaneAssignments(teamNames.length, 0)],
       [13, '200 Back Relay', ...generateLaneAssignments(teamNames.length, 4)],
-      [14, 'JV 200 Back Relay', ...generateLaneAssignments(teamNames.length, 0)],
+      [
+        14,
+        'JV 200 Back Relay',
+        ...generateLaneAssignments(teamNames.length, 0),
+      ],
       [15, '400 Free Relay', ...generateLaneAssignments(teamNames.length, 2)],
-      [16, 'JV 400 Free Relay', ...generateLaneAssignments(teamNames.length, 3)],
-      [17, '200 Medley Relay Co-ed', ...generateLaneAssignments(teamNames.length, 4)],
-      [18, '200 Frosh Free Relay', ...generateLaneAssignments(teamNames.length, 1)]
+      [
+        16,
+        'JV 400 Free Relay',
+        ...generateLaneAssignments(teamNames.length, 3),
+      ],
+      [
+        17,
+        '200 Medley Relay Co-ed',
+        ...generateLaneAssignments(teamNames.length, 4),
+      ],
+      [
+        18,
+        '200 Frosh Free Relay',
+        ...generateLaneAssignments(teamNames.length, 1),
+      ],
     ];
-    
-    laneSheet.getRange(2, 1, sampleData.length, headers.length).setValues(sampleData);
-    
+
+    laneSheet
+      .getRange(2, 1, sampleData.length, headers.length)
+      .setValues(sampleData);
+
     // Format headers
     const headerRange = laneSheet.getRange(1, 1, 1, headers.length);
     headerRange.setBackground('#0d47a1');
     headerRange.setFontColor('#ffffff');
     headerRange.setFontWeight('bold');
-    
+
     // Auto-resize columns
     laneSheet.autoResizeColumns(1, headers.length);
-    
-    console.log(`Created Lane Assignments sheet with ${teamNames.length} teams: ${teamNames.join(', ')}`);
-    
+
+    console.log(
+      `Created Lane Assignments sheet with ${teamNames.length} teams: ${teamNames.join(', ')}`
+    );
+
     SpreadsheetApp.getUi().alert(
       'Lane Assignments Created',
       `Created Lane Assignments sheet with ${teamNames.length} teams:\n${teamNames.join(', ')}\n\nYou can now edit the lane assignments for each event.`,
@@ -7664,26 +7927,35 @@ function setupLaneAssignments() {
     );
   } else {
     // Update existing sheet headers if team configuration changed
-    const existingHeaders = laneSheet.getRange(1, 1, 1, laneSheet.getLastColumn()).getValues()[0];
+    const existingHeaders = laneSheet
+      .getRange(1, 1, 1, laneSheet.getLastColumn())
+      .getValues()[0];
     const expectedHeaders = ['Event #', 'Event Name', ...teamNames];
-    
+
     // Check if headers match current team configuration
-    if (existingHeaders.length !== expectedHeaders.length || 
-        !expectedHeaders.every((header, index) => existingHeaders[index] === header)) {
-      
+    if (
+      existingHeaders.length !== expectedHeaders.length ||
+      !expectedHeaders.every(
+        (header, index) => existingHeaders[index] === header
+      )
+    ) {
       // Update headers to match current team configuration
-      laneSheet.getRange(1, 1, 1, expectedHeaders.length).setValues([expectedHeaders]);
-      
+      laneSheet
+        .getRange(1, 1, 1, expectedHeaders.length)
+        .setValues([expectedHeaders]);
+
       // Format headers
       const headerRange = laneSheet.getRange(1, 1, 1, expectedHeaders.length);
       headerRange.setBackground('#0d47a1');
       headerRange.setFontColor('#ffffff');
       headerRange.setFontWeight('bold');
-      
-      console.log(`Updated Lane Assignments headers for teams: ${teamNames.join(', ')}`);
+
+      console.log(
+        `Updated Lane Assignments headers for teams: ${teamNames.join(', ')}`
+      );
     }
   }
-  
+
   return laneSheet;
 }
 
@@ -7705,43 +7977,45 @@ function generateLaneAssignments(numTeams, offset = 0) {
 function getLaneAssignments() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const laneSheet = ss.getSheetByName('Lane Assignments');
-  
+
   if (!laneSheet) {
-    throw new Error('Lane Assignments sheet not found. Please run "Setup Lane Assignments" first.');
+    throw new Error(
+      'Lane Assignments sheet not found. Please run "Setup Lane Assignments" first.'
+    );
   }
-  
+
   const data = laneSheet.getDataRange().getValues();
   const headers = data[0];
   const assignments = [];
-  
+
   // Get team names from headers (skip Event # and Event Name columns)
   const teamHeaders = headers.slice(2);
-  
+
   // Parse lane assignments (skip header row)
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     const eventNum = row[0];
     const eventName = row[1];
-    
+
     // Skip empty rows
     if (!eventNum || !eventName) continue;
-    
+
     const laneAssignment = {
       eventNumber: eventNum,
       eventName: eventName.toString().trim(),
-      lanes: {}
+      lanes: {},
     };
-    
+
     // Build lanes object dynamically from team headers
     teamHeaders.forEach((teamName, index) => {
       if (teamName && teamName.trim()) {
         laneAssignment.lanes[teamName.trim()] = row[index + 2]; // +2 to skip Event # and Event Name
       }
     });
-    
+
     assignments.push(laneAssignment);
   }
-  
+
   return assignments;
 }
 
@@ -7751,45 +8025,45 @@ function getLaneAssignments() {
 function getTeamRelayEntries(teamName) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const teamSheet = ss.getSheetByName(teamName);
-  
+
   if (!teamSheet) {
     console.log(`Team sheet "${teamName}" not found`);
     return {};
   }
-  
+
   const data = teamSheet.getDataRange().getValues();
   if (data.length < 2) {
     console.log(`Team sheet "${teamName}" has no data`);
     return {};
   }
-  
+
   // Find headers (skip team name header if present)
   let headerRow = 0;
   let headers = data[0];
-  
+
   // Check if first row is team name header
   if (headers[0] && headers[0].toString().includes('Team Name:')) {
     headerRow = 1;
     headers = data[1];
   }
-  
+
   const entries = {};
-  
+
   // Process all swimmers
   for (let i = headerRow + 1; i < data.length; i++) {
     const row = data[i];
     const swimmerName = row[0];
-    
+
     // Skip empty rows or section headers
     if (!swimmerName || swimmerName === 'Girls' || swimmerName === 'Boys') {
       continue;
     }
-    
+
     // Check each event column for 'X' marks
     for (let j = 2; j < headers.length && j < row.length; j++) {
       const eventName = headers[j];
       const isAssigned = row[j] === 'X' || row[j] === 'x';
-      
+
       if (isAssigned && eventName) {
         if (!entries[eventName]) {
           entries[eventName] = [];
@@ -7798,7 +8072,7 @@ function getTeamRelayEntries(teamName) {
       }
     }
   }
-  
+
   return entries;
 }
 
@@ -7809,119 +8083,131 @@ function generateRelayHeatSheet() {
   try {
     // Ensure Lane Assignments sheet exists
     setupLaneAssignments();
-    
+
     // Get lane assignments
     const laneAssignments = getLaneAssignments();
-    
+
     // Get team names from Team Relay Meet Config
     const teamConfigs = getTeamConfigurations();
     const teamNames = teamConfigs.map(config => config.teamName);
-    
+
     if (teamNames.length === 0) {
-      throw new Error('No teams found in Team Relay Meet Config. Please run "Setup Team Relay Meet Config" first.');
+      throw new Error(
+        'No teams found in Team Relay Meet Config. Please run "Setup Team Relay Meet Config" first.'
+      );
     }
-    
+
     // Get all team entries
     const allTeamEntries = {};
-    
+
     teamNames.forEach(teamName => {
       allTeamEntries[teamName] = getTeamRelayEntries(teamName);
     });
-    
+
     // Create Google Doc
-    const doc = DocumentApp.create('Relay Meet Heat Sheet - ' + new Date().toLocaleDateString());
+    const doc = DocumentApp.create(
+      'Relay Meet Heat Sheet - ' + new Date().toLocaleDateString()
+    );
     const body = doc.getBody();
-    
+
     // Document title
-    body.appendParagraph('RELAY MEET HEAT SHEET').setHeading(DocumentApp.ParagraphHeading.TITLE);
-    body.appendParagraph('Generated: ' + new Date().toLocaleString()).setAttributes({
-      [DocumentApp.Attribute.FONT_SIZE]: 10,
-      [DocumentApp.Attribute.ITALIC]: true
-    });
+    body
+      .appendParagraph('RELAY MEET HEAT SHEET')
+      .setHeading(DocumentApp.ParagraphHeading.TITLE);
+    body
+      .appendParagraph('Generated: ' + new Date().toLocaleString())
+      .setAttributes({
+        [DocumentApp.Attribute.FONT_SIZE]: 10,
+        [DocumentApp.Attribute.ITALIC]: true,
+      });
     body.appendParagraph(''); // Blank line
-    
+
     // Group events by heat number (based on event order)
     const heats = [];
     let currentHeat = [];
-    
+
     laneAssignments.forEach((assignment, index) => {
       currentHeat.push(assignment);
-      
+
       // Create heat every 3-4 events or at end
       if (currentHeat.length >= 3 || index === laneAssignments.length - 1) {
         heats.push([...currentHeat]);
         currentHeat = [];
       }
     });
-    
+
     // Generate heat sheets
     heats.forEach((heat, heatIndex) => {
       // Heat header
-      body.appendParagraph(`HEAT ${heatIndex + 1}`).setHeading(DocumentApp.ParagraphHeading.HEADING1);
-      
+      body
+        .appendParagraph(`HEAT ${heatIndex + 1}`)
+        .setHeading(DocumentApp.ParagraphHeading.HEADING1);
+
       heat.forEach(assignment => {
         // Event header
-        body.appendParagraph(`Event ${assignment.eventNumber}: ${assignment.eventName}`)
+        body
+          .appendParagraph(
+            `Event ${assignment.eventNumber}: ${assignment.eventName}`
+          )
           .setHeading(DocumentApp.ParagraphHeading.HEADING2);
-        
+
         // Create lanes table
         const table = body.appendTable();
-        
+
         // Lane headers
         const headerRow = table.appendTableRow();
         headerRow.appendTableCell('Lane');
         headerRow.appendTableCell('Team');
         headerRow.appendTableCell('Swimmers');
-        
+
         // Style header row
         for (let i = 0; i < headerRow.getNumCells(); i++) {
           const cell = headerRow.getCell(i);
           cell.setBackgroundColor('#e3f2fd');
           cell.getChild(0).asText().setBold(true);
         }
-        
+
         // Sort teams by lane assignment
         const laneOrder = [];
         Object.entries(assignment.lanes).forEach(([team, lane]) => {
           laneOrder.push({ team, lane: parseInt(lane) });
         });
         laneOrder.sort((a, b) => a.lane - b.lane);
-        
+
         // Add team rows
         laneOrder.forEach(({ team, lane }) => {
           const row = table.appendTableRow();
           row.appendTableCell(lane.toString());
           row.appendTableCell(team);
-          
+
           // Get swimmers for this event
           const teamEntries = allTeamEntries[team] || {};
           const swimmers = teamEntries[assignment.eventName] || [];
-          
+
           if (swimmers.length > 0) {
             row.appendTableCell(swimmers.join(', '));
           } else {
             row.appendTableCell('No entries found');
           }
         });
-        
+
         body.appendParagraph(''); // Blank line after each event
       });
-      
+
       body.appendPageBreak(); // New page for each heat
     });
-    
+
     // Open the document
     const url = doc.getUrl();
-    
+
     SpreadsheetApp.getUi().alert(
       'Heat Sheet Generated!',
       `Your relay meet heat sheet has been created.\n\nDocument: ${doc.getName()}\nURL: ${url}\n\nThe document includes ${heats.length} heats with ${laneAssignments.length} events total.`,
       SpreadsheetApp.getUi().ButtonSet.OK
     );
-    
+
     console.log('Generated heat sheet:', url);
     return doc;
-    
   } catch (error) {
     console.error('Error generating heat sheet:', error);
     SpreadsheetApp.getUi().alert(
@@ -7930,4 +8216,310 @@ function generateRelayHeatSheet() {
       SpreadsheetApp.getUi().ButtonSet.OK
     );
   }
+}
+
+// ============================================================================
+// HS SWIM MEET FUNCTIONALITY
+// ============================================================================
+
+/**
+ * HS Meet Menu Handlers
+ */
+function HSMeet_onSetupEvents() {
+  try {
+    HSMeet_buildOrRefreshEventsSheet();
+    SpreadsheetApp.getUi().alert(
+      'HS Meet Events Setup Complete!',
+      'Created HS Meet Events sheet with 11 standard high school swim meet events.',
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
+  } catch (e) {
+    SpreadsheetApp.getUi().alert(
+      'Error',
+      `Failed to setup HS Meet Events: ${e.message}`,
+      SpreadsheetApp.getUi().ButtonSet.OK
+    );
+    console.error('HS Meet setup error:', e);
+  }
+}
+
+function HSMeet_onGenerateAll() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Generate Smart Assignments (All Unlocked) - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function HSMeet_onGenerateSelectedEvent() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Generate Smart Assignments (Selected Event) - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function HSMeet_onToggleLockSelectedEvent() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Toggle Lock (Selected Event) - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function HSMeet_onRegenerateSelectedEvent() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Regenerate (Selected Event, Unlocked Rows Only) - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function HSMeet_onOpenSummary() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Open Swimmer Event Summary - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function HSMeet_onCreateMyTeamEntry() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Create My Team Entry Sheet - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function HSMeet_onCreateBlankOpponentEntries() {
+  SpreadsheetApp.getUi().alert(
+    'Coming Soon',
+    'Create Blank Entry Sheets for Other Schools - Not yet implemented',
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+/**
+ * Create or refresh the HS Meet Events sheet with event metadata
+ */
+function HSMeet_buildOrRefreshEventsSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // Define the 11 HS swim meet events with their constraints
+  const hsEvents = [
+    {
+      eventNum: 1,
+      eventName: '200 Medley Relay',
+      isRelay: true,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 1,
+      locked: false
+    },
+    {
+      eventNum: 2,
+      eventName: '200 Free',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 2,
+      locked: false
+    },
+    {
+      eventNum: 3,
+      eventName: '200 IM',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '100 IM',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 3,
+      locked: false
+    },
+    {
+      eventNum: 4,
+      eventName: '50 Free',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 6,
+      jvMax: 6,
+      gender: 'Both',
+      order: 4,
+      locked: false
+    },
+    {
+      eventNum: 5,
+      eventName: '100 Fly',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '50 Fly',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 5,
+      locked: false
+    },
+    {
+      eventNum: 6,
+      eventName: '100 Free',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 6,
+      locked: false
+    },
+    {
+      eventNum: 7,
+      eventName: '500 Free',
+      isRelay: false,
+      hasJV: false,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 0,
+      gender: 'Both',
+      order: 7,
+      locked: false
+    },
+    {
+      eventNum: 8,
+      eventName: '100 Free Relay',
+      isRelay: true,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 8,
+      locked: false
+    },
+    {
+      eventNum: 9,
+      eventName: '100 Back',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 9,
+      locked: false
+    },
+    {
+      eventNum: 10,
+      eventName: '100 Breast',
+      isRelay: false,
+      hasJV: true,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 3,
+      gender: 'Both',
+      order: 10,
+      locked: false
+    },
+    {
+      eventNum: 11,
+      eventName: '400 Free Relay',
+      isRelay: true,
+      hasJV: false,
+      jvVariantName: '',
+      varsityMax: 3,
+      jvMax: 0,
+      gender: 'Both',
+      order: 11,
+      locked: false
+    }
+  ];
+
+  // Get or create HS Meet Events sheet
+  let eventsSheet = ss.getSheetByName('HS Meet Events');
+  if (!eventsSheet) {
+    eventsSheet = ss.insertSheet('HS Meet Events');
+  } else {
+    eventsSheet.clear();
+  }
+
+  // Set up headers
+  const headers = [
+    'Event #',
+    'Event Name',
+    'Is Relay',
+    'Has JV',
+    'JV Variant Name',
+    'Varsity Max (per gender)',
+    'JV Max (per gender)',
+    'Gender',
+    'Order',
+    'Locked?'
+  ];
+  
+  eventsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+
+  // Add event data
+  const eventData = hsEvents.map(event => [
+    event.eventNum,
+    event.eventName,
+    event.isRelay,
+    event.hasJV,
+    event.jvVariantName,
+    event.varsityMax,
+    event.jvMax,
+    event.gender,
+    event.order,
+    event.locked
+  ]);
+
+  eventsSheet
+    .getRange(2, 1, eventData.length, headers.length)
+    .setValues(eventData);
+
+  // Format headers
+  const headerRange = eventsSheet.getRange(1, 1, 1, headers.length);
+  headerRange.setBackground('#1c4587');
+  headerRange.setFontColor('#ffffff');
+  headerRange.setFontWeight('bold');
+
+  // Set up data validation for checkbox columns
+  const hasJVRange = eventsSheet.getRange(2, 4, eventData.length, 1);
+  const isRelayRange = eventsSheet.getRange(2, 3, eventData.length, 1);
+  const lockedRange = eventsSheet.getRange(2, 10, eventData.length, 1);
+  
+  const checkboxRule = SpreadsheetApp.newDataValidation()
+    .requireCheckbox()
+    .build();
+  
+  hasJVRange.setDataValidation(checkboxRule);
+  isRelayRange.setDataValidation(checkboxRule);
+  lockedRange.setDataValidation(checkboxRule);
+
+  // Color code rows by event type
+  for (let i = 0; i < eventData.length; i++) {
+    const rowNum = i + 2;
+    const isRelay = eventData[i][2];
+    const hasJV = eventData[i][3];
+    const rowRange = eventsSheet.getRange(rowNum, 1, 1, headers.length);
+
+    if (isRelay) {
+      rowRange.setBackground('#e8f5e8'); // Light green for relays
+    } else if (!hasJV) {
+      rowRange.setBackground('#ffe6e6'); // Light red for varsity-only events
+    } else {
+      rowRange.setBackground('#f0f8ff'); // Light blue for individual events with JV
+    }
+  }
+
+  // Auto-resize columns
+  eventsSheet.autoResizeColumns(1, headers.length);
+
+  console.log(`Set up ${hsEvents.length} HS swim meet events`);
 }
