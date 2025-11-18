@@ -8,6 +8,8 @@
     "typescript.preferences.includePackageJsonAutoImports": "auto",
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "chat.tools.terminal.autoReplyToPrompts": true,
+    "chat.editing.autoAcceptDelay": 2,
   },
   "extensions": {
     "recommendations": [
