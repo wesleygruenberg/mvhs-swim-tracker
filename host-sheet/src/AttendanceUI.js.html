@@ -4,9 +4,16 @@
     const listEl = document.getElementById('list');
     const saveBtn = document.getElementById('saveBtn');
     const toastEl = document.getElementById('toast');
+    const squadFilterEl = document.getElementById('squadFilter');
 
     // Stateful copy so we can save without re-reading DOM
-    let state = { date: dateEl.value, roster: [] };
+    let state = { date: dateEl.value, roster: [], squadFilter: 'All' };
+
+    function visibleRoster() {
+      return state.squadFilter === 'All'
+        ? state.roster
+        : state.roster.filter(r => r.level === state.squadFilter);
+    }
 
     function showToast(msg) {
       toastEl.textContent = msg;
@@ -24,19 +31,47 @@
     function render(payload) {
       state.date = payload.date;
       state.roster = payload.roster.slice(); // copy
+      renderList();
+      showToast('Loaded');
+    }
+
+    function genderLabel(g) {
+      return g === 'M' ? 'Male' : g === 'F' ? 'Female' : g;
+    }
+
+    function renderList() {
       listEl.innerHTML = '';
 
-      // We already get sorted order from server.
-      // Create group headings when level/gender changes: Varsity M/F → JV M/F
-      let lastGroup = '';
-      state.roster.forEach((r, i) => {
-        const group = `${r.level} ${r.gender}`;
-        if (group !== lastGroup) {
+      const items = visibleRoster();
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No swimmers in this group.';
+        listEl.appendChild(empty);
+        return;
+      }
+
+      // We already get sorted order from server (Varsity → JV, M → F, name asc).
+      // Show a bold squad header (Varsity/JV) and a lighter Male/Female sub-header.
+      let lastLevel = '';
+      let lastGender = '';
+      items.forEach((r, i) => {
+        if (r.level !== lastLevel) {
+          const lt = document.createElement('div');
+          lt.className = 'levelTitle';
+          lt.textContent = r.level;
+          listEl.appendChild(lt);
+          lastLevel = r.level;
+          lastGender = ''; // force gender sub-header under the new squad
+        }
+
+        const gender = genderLabel(r.gender);
+        if (gender !== lastGender) {
           const gt = document.createElement('div');
           gt.className = 'groupTitle';
-          gt.textContent = group;
+          gt.textContent = gender;
           listEl.appendChild(gt);
-          lastGroup = group;
+          lastGender = gender;
         }
 
         const row = document.createElement('div');
@@ -113,13 +148,13 @@
         row.appendChild(attendanceDiv);
         listEl.appendChild(row);
       });
-
-      showToast('Loaded');
     }
 
     function save() {
-      // Minimal payload
-      const payload = state.roster.map(r => ({
+      // Only save the squad currently in view, so taking JV attendance
+      // doesn't also write (default Present) records for Varsity, and
+      // vice versa, when the two squads practice separately.
+      const payload = visibleRoster().map(r => ({
         id: r.id,
         name: r.name,
         level: r.level,
@@ -140,6 +175,17 @@
       load(d);
     });
     saveBtn.addEventListener('click', save);
+
+    squadFilterEl.querySelectorAll('.squad-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        squadFilterEl
+          .querySelectorAll('.squad-btn')
+          .forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.squadFilter = btn.dataset.squad;
+        renderList();
+      });
+    });
 
     // Initial load
     load(dateEl.value);

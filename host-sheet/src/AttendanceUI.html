@@ -70,6 +70,26 @@
       .legend-item.absent {
         background: #dc3545;
       }
+      .squadFilter {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .squad-btn {
+        flex: 1;
+        height: 36px;
+        border: 1px solid #ccc;
+        background: #fff;
+        color: #333;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .squad-btn.active {
+        background: #111;
+        color: #fff;
+        border-color: #111;
+      }
       input[type='date'] {
         flex: 1;
         height: 40px; /* Larger for easier tapping */
@@ -84,13 +104,28 @@
         padding: 0 16px; /* More padding */
         font-size: 16px; /* Larger text */
       }
+      .levelTitle {
+        padding: 12px var(--pad) 6px;
+        font-weight: 800;
+        font-size: 15px;
+        color: #fff;
+        background: #1c4587;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+      }
       .groupTitle {
-        padding: 10px var(--pad); /* More padding */
+        padding: 8px var(--pad); /* More padding */
         font-weight: 600;
         color: #333;
         background: #f6f6f6;
         border-top: 1px solid #eee;
         font-size: 14px; /* Slightly larger */
+      }
+      .empty {
+        padding: 24px var(--pad);
+        text-align: center;
+        color: #999;
+        font-size: 14px;
       }
       .row {
         display: flex;
@@ -170,6 +205,11 @@
       <div class="controls">
         <input id="date" type="date" value="<?= defaultDate ?>" />
         <button id="saveBtn">Save</button>
+      </div>
+      <div class="squadFilter" id="squadFilter">
+        <button class="squad-btn active" data-squad="All">All</button>
+        <button class="squad-btn" data-squad="Varsity">Varsity</button>
+        <button class="squad-btn" data-squad="JV">JV</button>
       </div>
       <div class="legend">
         <span class="legend-item present">✓ Present</span>
