@@ -447,7 +447,7 @@ function api_getRosterAndAttendance(yyyy_mm_dd) {
     name: r.name,
     level: r.level,
     gender: r.gender,
-    status: attendanceById[r.id] || 'Absent',
+    status: attendanceById[r.id] || 'Present',
   }));
   return { date: yyyy_mm_dd, roster: merged };
 }

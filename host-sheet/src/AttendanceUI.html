@@ -29,9 +29,46 @@
         z-index: 10;
         border-bottom: 1px solid #ddd;
         padding: 10px var(--pad); /* Slightly more padding */
+      }
+      .appTitle {
+        font-size: 18px;
+        font-weight: 700;
+        color: #111;
+        margin-bottom: 8px;
+      }
+      .controls {
         display: flex;
         gap: 8px;
         align-items: center;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #fff;
+      }
+      .legend-item.present {
+        background: #28a745;
+      }
+      .legend-item.tardy {
+        background: #1976d2;
+      }
+      .legend-item.excused {
+        background: #ffc107;
+        color: #333;
+      }
+      .legend-item.absent {
+        background: #dc3545;
       }
       input[type='date'] {
         flex: 1;
@@ -129,8 +166,17 @@
   </head>
   <body>
     <div class="bar">
-      <input id="date" type="date" value="<?= defaultDate ?>" />
-      <button id="saveBtn">Save</button>
+      <div class="appTitle">Attendance</div>
+      <div class="controls">
+        <input id="date" type="date" value="<?= defaultDate ?>" />
+        <button id="saveBtn">Save</button>
+      </div>
+      <div class="legend">
+        <span class="legend-item present">✓ Present</span>
+        <span class="legend-item tardy">T Tardy</span>
+        <span class="legend-item excused">E Excused</span>
+        <span class="legend-item absent">✗ Absent</span>
+      </div>
     </div>
 
     <div id="list"></div>
