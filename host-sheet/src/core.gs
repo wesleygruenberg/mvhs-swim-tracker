@@ -3377,36 +3377,9 @@ function createRelayAssignmentsSheet_(assignments) {
  * Generate roster announcement sheet for easy copying to email
  * Creates a clean 4-column format: Varsity Men, Varsity Women, JV Men, JV Women
  */
-function generateRosterAnnouncement() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-
+function generateRosterAnnouncementFromCurrentRoster_() {
   try {
-    // Check for Swimmers sheet
-    const swimmersSheet = ss.getSheetByName('Swimmers');
-    if (!swimmersSheet) {
-      SpreadsheetApp.getUi().alert(
-        'Error',
-        'Swimmers sheet not found. Please run "Process Complete Tryouts" first to populate the Swimmers sheet.',
-        SpreadsheetApp.getUi().ButtonSet.OK
-      );
-      return;
-    }
-
-    const data = swimmersSheet.getDataRange().getValues();
-    if (data.length < 2) {
-      SpreadsheetApp.getUi().alert(
-        'Error',
-        'No swimmer data found in Swimmers sheet.',
-        SpreadsheetApp.getUi().ButtonSet.OK
-      );
-      return;
-    }
-
-    // Parse the swimmers data to extract rosters
-    const rosters = parseSwimmersForRoster_(data);
-
-    // Create the announcement sheet
-    createRosterAnnouncementSheet_(rosters);
+    const rosters = refreshRosterAnnouncementFromCurrentWorkbook_();
 
     SpreadsheetApp.getUi().alert(
       'Roster Announcement Created!',
@@ -3428,27 +3401,75 @@ function generateRosterAnnouncement() {
   }
 }
 
+function refreshRosterAnnouncementFromCurrentWorkbook_() {
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  const swimmers = spreadsheet.getSheetByName('Swimmers');
+  if (!swimmers) throw new Error('Swimmers sheet not found.');
+
+  const data = swimmers.getDataRange().getValues();
+  if (data.length < 2)
+    throw new Error('No swimmer data found in Swimmers sheet.');
+
+  const rosters = parseSwimmersForRoster_(
+    data,
+    getTryoutRanksForAnnouncement_(spreadsheet)
+  );
+  createRosterAnnouncementSheet_(rosters);
+  applySquadColorCoding_(spreadsheet);
+  return rosters;
+}
+
 /**
  * Parse swimmers sheet data to extract roster lists
  */
-function parseSwimmersForRoster_(data) {
+function parseSwimmersForRoster_(data, rankById) {
   const rosters = {
     varsityMen: [],
     varsityWomen: [],
     jvMen: [],
     jvWomen: [],
   };
+  const headers = data[0].map(header =>
+    String(header || '')
+      .trim()
+      .toLowerCase()
+  );
+  const column = header => headers.indexOf(header.toLowerCase());
+  const nameColumn = column('Name');
+  const swimmerIdColumn = column('Swimmer ID');
+  const genderColumn = column('Gender');
+  const levelColumn = column('Level');
+  const activeColumn = column('Active');
+
+  if (nameColumn === -1 || genderColumn === -1 || levelColumn === -1) {
+    throw new Error(
+      'Swimmers must include Name, Gender, and Level columns to build an announcement.'
+    );
+  }
 
   // Skip header row (row 0)
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    const name = row[0] ? row[0].toString().trim() : '';
-    const gradYear = row[1];
-    const gender = row[2] ? row[2].toString().toUpperCase().trim() : '';
-    const level = row[3] ? row[3].toString().toUpperCase().trim() : '';
+    const name = row[nameColumn] ? row[nameColumn].toString().trim() : '';
+    const swimmerId =
+      swimmerIdColumn === -1 ? '' : String(row[swimmerIdColumn] || '').trim();
+    const gender = row[genderColumn]
+      ? row[genderColumn].toString().toUpperCase().trim()
+      : '';
+    const level = row[levelColumn]
+      ? row[levelColumn].toString().toUpperCase().trim()
+      : '';
+    const active =
+      activeColumn === -1 ||
+      row[activeColumn] === true ||
+      ['TRUE', 'YES', 'Y', '1'].includes(
+        String(row[activeColumn] || '')
+          .trim()
+          .toUpperCase()
+      );
 
     // Skip rows with missing critical data
-    if (!name || !gender || !level) {
+    if (!name || !gender || !level || !active) {
       continue;
     }
 
@@ -3459,26 +3480,53 @@ function parseSwimmersForRoster_(data) {
     // Normalize level values
     const isVarsity = level === 'V' || level === 'VARSITY';
     const isJV = level === 'JV' || level === 'JUNIOR VARSITY';
+    const swimmer = {
+      name,
+      rank:
+        rankById && rankById.has(swimmerId)
+          ? rankById.get(swimmerId)
+          : Infinity,
+    };
 
     // Sort into appropriate roster
     if (isM && isVarsity) {
-      rosters.varsityMen.push(name);
+      rosters.varsityMen.push(swimmer);
     } else if (isF && isVarsity) {
-      rosters.varsityWomen.push(name);
+      rosters.varsityWomen.push(swimmer);
     } else if (isM && isJV) {
-      rosters.jvMen.push(name);
+      rosters.jvMen.push(swimmer);
     } else if (isF && isJV) {
-      rosters.jvWomen.push(name);
+      rosters.jvWomen.push(swimmer);
     }
   }
 
-  // Sort each roster alphabetically
-  rosters.varsityMen.sort();
-  rosters.varsityWomen.sort();
-  rosters.jvMen.sort();
-  rosters.jvWomen.sort();
+  Object.keys(rosters).forEach(group => {
+    rosters[group] = rosters[group]
+      .sort(
+        (left, right) =>
+          left.rank - right.rank || left.name.localeCompare(right.name)
+      )
+      .map(swimmer => swimmer.name);
+  });
 
   return rosters;
+}
+
+function getTryoutRanksForAnnouncement_(spreadsheet) {
+  const rankings = spreadsheet.getSheetByName('Rankings Data');
+  if (!rankings || rankings.getLastRow() < 2) return new Map();
+  const values = rankings.getDataRange().getValues();
+  const headers = values[0].map(header => String(header || '').trim());
+  const idColumn = headers.indexOf('Swimmer ID');
+  const rankColumn = headers.indexOf('Overall Rank');
+  if (idColumn === -1 || rankColumn === -1) return new Map();
+
+  return new Map(
+    values
+      .slice(1)
+      .map(row => [String(row[idColumn] || '').trim(), Number(row[rankColumn])])
+      .filter(([id, rank]) => id && Number.isFinite(rank) && rank > 0)
+  );
 }
 
 /**
@@ -3574,6 +3622,7 @@ function createRosterAnnouncementSheet_(rosters) {
   announcementSheet.getRange(instructionRow, 1, 1, 4).merge();
   announcementSheet.getRange(instructionRow, 1).setFontStyle('italic');
   announcementSheet.getRange(instructionRow, 1).setWrap(true);
+  applySquadColorsToRosterAnnouncement_(announcementSheet);
 
   console.log(
     `Created roster announcement with ${maxLength} rows and ${rosters.varsityMen.length + rosters.varsityWomen.length + rosters.jvMen.length + rosters.jvWomen.length} total swimmers`
@@ -4915,7 +4964,7 @@ function createAttendanceSummary() {
     'Excused',
     '% Excused',
     'Absent',
-    '% Absent'
+    '% Absent',
   ];
   summary.getRange('A5:I5').setValues([statsHeaders]).setFontWeight('bold');
 
@@ -4933,17 +4982,21 @@ function createAttendanceSummary() {
 
   // Add formulas for the statistics columns
   // Column D: Attended (where Present = TRUE)
-  summary.getRange('D6').setFormula(
-    `=COUNTIFS('${SHEET_NAMES.MASTER_ATTENDANCE}'!$B:$B,A6,'${SHEET_NAMES.MASTER_ATTENDANCE}'!$C:$C,TRUE)`
-  );
+  summary
+    .getRange('D6')
+    .setFormula(
+      `=COUNTIFS('${SHEET_NAMES.MASTER_ATTENDANCE}'!$B:$B,A6,'${SHEET_NAMES.MASTER_ATTENDANCE}'!$C:$C,TRUE)`
+    );
 
   // Column E: % Attended
   summary.getRange('E6').setFormula('=IF(C6>0,D6/C6,0)');
 
   // Column F: Excused (where Excused = TRUE)
-  summary.getRange('F6').setFormula(
-    `=COUNTIFS('${SHEET_NAMES.MASTER_ATTENDANCE}'!$B:$B,A6,'${SHEET_NAMES.MASTER_ATTENDANCE}'!$E:$E,TRUE)`
-  );
+  summary
+    .getRange('F6')
+    .setFormula(
+      `=COUNTIFS('${SHEET_NAMES.MASTER_ATTENDANCE}'!$B:$B,A6,'${SHEET_NAMES.MASTER_ATTENDANCE}'!$E:$E,TRUE)`
+    );
 
   // Column G: % Excused
   summary.getRange('G6').setFormula('=IF(C6>0,F6/C6,0)');
@@ -4955,7 +5008,12 @@ function createAttendanceSummary() {
   summary.getRange('I6').setFormula('=IF(C6>0,H6/C6,0)');
 
   // Copy formulas down for all swimmers (up to 100 rows)
-  summary.getRange('D6:I6').copyTo(summary.getRange('D6:I105'), SpreadsheetApp.CopyPasteType.PASTE_FORMULA);
+  summary
+    .getRange('D6:I6')
+    .copyTo(
+      summary.getRange('D6:I105'),
+      SpreadsheetApp.CopyPasteType.PASTE_FORMULA
+    );
 
   // Format percentage columns
   summary.getRange('E6:E105').setNumberFormat('0.0%');
@@ -4979,7 +5037,10 @@ function createAttendanceSummary() {
 
   // Weekly data aggregation using QUERY
   const headers = ['Swimmer', 'Team', 'Week', 'Practices', 'Meets Requirement'];
-  summary.getRange(`A${weeklyStartRow + 3}:E${weeklyStartRow + 3}`).setValues([headers]).setFontWeight('bold');
+  summary
+    .getRange(`A${weeklyStartRow + 3}:E${weeklyStartRow + 3}`)
+    .setValues([headers])
+    .setFontWeight('bold');
 
   // Query to aggregate attendance by swimmer and week
   summary.getRange(`A${weeklyStartRow + 4}`).setFormula(
@@ -4995,10 +5056,16 @@ function createAttendanceSummary() {
   );
 
   // Meets requirement column (✅ if >= 3, ❌ if < 3)
-  summary.getRange(`E${weeklyStartRow + 4}`).setFormula(`=IF(D${weeklyStartRow + 4}>=3,"✅","❌")`);
+  summary
+    .getRange(`E${weeklyStartRow + 4}`)
+    .setFormula(`=IF(D${weeklyStartRow + 4}>=3,"✅","❌")`);
 
   // Apply the formula to more rows
-  summary.getRange(`E${weeklyStartRow + 4}:E${weeklyStartRow + 53}`).setFormula(`=IF(D${weeklyStartRow + 4}:D${weeklyStartRow + 53}>=3,"✅","❌")`);
+  summary
+    .getRange(`E${weeklyStartRow + 4}:E${weeklyStartRow + 53}`)
+    .setFormula(
+      `=IF(D${weeklyStartRow + 4}:D${weeklyStartRow + 53}>=3,"✅","❌")`
+    );
 
   // Format and resize
   summary.setFrozenRows(5);
@@ -5464,7 +5531,7 @@ function parseTimeToSeconds_(timeStr) {
   if (cleanTime.includes(':')) {
     const parts = cleanTime.split(':');
     if (parts.length === 2) {
-      const minutes = parseInt(parts[0], 10);
+      const minutes = parts[0] === '' ? 0 : parseInt(parts[0], 10);
       const seconds = parseFloat(parts[1]);
       return minutes * 60 + seconds;
     }
@@ -5503,13 +5570,14 @@ Olivia Hussman,F,00:27.4,,1:18.00,,2:47.88,1:15.68,2:23.63,1:25.37,1:01.92,,6:31
 function ensureSwimmersLevelColumn_() {
   const sw = mustSheet('Swimmers');
   const headers = sw
-    .getRange(1, 1, 1, Math.max(sw.getLastColumn(), 5))
+    .getRange(1, 1, 1, Math.max(sw.getLastColumn(), 7))
     .getValues()[0];
   const norm = headers.map(h =>
     String(h || '')
       .trim()
       .toLowerCase()
   );
+  if (norm.includes('swimmer id')) return;
   if (!norm.includes('level')) {
     sw.insertColumnAfter(3); // D
     sw.getRange(1, 4).setValue('Level').setFontWeight('bold');
@@ -6134,9 +6202,9 @@ function parseTimeSerial_(s) {
   if (s == null) return null;
   s = String(s).trim();
   if (!s) return null;
-  let m = s.match(/^(\d+):(\d{1,2})(?:\.(\d+))?$/);
+  let m = s.match(/^(\d*):(\d{1,2})(?:\.(\d+))?$/);
   if (m) {
-    const minutes = parseInt(m[1], 10);
+    const minutes = parseInt(m[1] || '0', 10);
     const seconds = parseInt(m[2], 10) + (m[3] ? parseFloat('0.' + m[3]) : 0);
     const total = minutes * 60 + seconds;
     return total / 86400;
@@ -8265,19 +8333,19 @@ function generateRelayHeatSheet() {
 function HSMeet_onSetupEvents() {
   try {
     console.log('Starting HS Meet Events setup...');
-    
+
     console.log('Step 1: Creating HS Meet Events sheet...');
     HSMeet_buildOrRefreshEventsSheet();
     console.log('Step 1 completed successfully');
-    
+
     console.log('Step 2: Creating HS Meet Assignments sheet...');
     HSMeet_buildOrRefreshAssignmentsSheet();
     console.log('Step 2 completed successfully');
-    
+
     console.log('Step 3: Creating HS Swimmer Event Summary sheet...');
     HSMeet_buildOrRefreshSummarySheet();
     console.log('Step 3 completed successfully');
-    
+
     SpreadsheetApp.getUi().alert(
       'HS Meet Events Setup Complete!',
       'Created HS Meet Events, HS Meet Assignments, and HS Swimmer Event Summary sheets.',
@@ -8560,223 +8628,223 @@ function HSMeet_buildOrRefreshEventsSheet() {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Define the 11 HS swim meet events with their constraints
-  const hsEvents = [
-    {
-      eventNum: 1,
-      eventName: '200 Medley Relay',
-      isRelay: true,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 1,
-      locked: false,
-    },
-    {
-      eventNum: 2,
-      eventName: '200 Free',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 2,
-      locked: false,
-    },
-    {
-      eventNum: 3,
-      eventName: '200 IM',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '100 IM',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 3,
-      locked: false,
-    },
-    {
-      eventNum: 4,
-      eventName: '50 Free',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 6,
-      jvMax: 6,
-      gender: 'Both',
-      order: 4,
-      locked: false,
-    },
-    {
-      eventNum: 5,
-      eventName: '100 Fly',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '50 Fly',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 5,
-      locked: false,
-    },
-    {
-      eventNum: 6,
-      eventName: '100 Free',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 6,
-      locked: false,
-    },
-    {
-      eventNum: 7,
-      eventName: '500 Free',
-      isRelay: false,
-      hasJV: false,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 0,
-      gender: 'Both',
-      order: 7,
-      locked: false,
-    },
-    {
-      eventNum: 8,
-      eventName: '100 Free Relay',
-      isRelay: true,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 8,
-      locked: false,
-    },
-    {
-      eventNum: 9,
-      eventName: '100 Back',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 9,
-      locked: false,
-    },
-    {
-      eventNum: 10,
-      eventName: '100 Breast',
-      isRelay: false,
-      hasJV: true,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 3,
-      gender: 'Both',
-      order: 10,
-      locked: false,
-    },
-    {
-      eventNum: 11,
-      eventName: '400 Free Relay',
-      isRelay: true,
-      hasJV: false,
-      jvVariantName: '',
-      varsityMax: 3,
-      jvMax: 0,
-      gender: 'Both',
-      order: 11,
-      locked: false,
-    },
-  ];
+    // Define the 11 HS swim meet events with their constraints
+    const hsEvents = [
+      {
+        eventNum: 1,
+        eventName: '200 Medley Relay',
+        isRelay: true,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 1,
+        locked: false,
+      },
+      {
+        eventNum: 2,
+        eventName: '200 Free',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 2,
+        locked: false,
+      },
+      {
+        eventNum: 3,
+        eventName: '200 IM',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '100 IM',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 3,
+        locked: false,
+      },
+      {
+        eventNum: 4,
+        eventName: '50 Free',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 6,
+        jvMax: 6,
+        gender: 'Both',
+        order: 4,
+        locked: false,
+      },
+      {
+        eventNum: 5,
+        eventName: '100 Fly',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '50 Fly',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 5,
+        locked: false,
+      },
+      {
+        eventNum: 6,
+        eventName: '100 Free',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 6,
+        locked: false,
+      },
+      {
+        eventNum: 7,
+        eventName: '500 Free',
+        isRelay: false,
+        hasJV: false,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 0,
+        gender: 'Both',
+        order: 7,
+        locked: false,
+      },
+      {
+        eventNum: 8,
+        eventName: '100 Free Relay',
+        isRelay: true,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 8,
+        locked: false,
+      },
+      {
+        eventNum: 9,
+        eventName: '100 Back',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 9,
+        locked: false,
+      },
+      {
+        eventNum: 10,
+        eventName: '100 Breast',
+        isRelay: false,
+        hasJV: true,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 3,
+        gender: 'Both',
+        order: 10,
+        locked: false,
+      },
+      {
+        eventNum: 11,
+        eventName: '400 Free Relay',
+        isRelay: true,
+        hasJV: false,
+        jvVariantName: '',
+        varsityMax: 3,
+        jvMax: 0,
+        gender: 'Both',
+        order: 11,
+        locked: false,
+      },
+    ];
 
-  // Get or create HS Meet Events sheet
-  let eventsSheet = ss.getSheetByName('HS Meet Events');
-  if (!eventsSheet) {
-    eventsSheet = ss.insertSheet('HS Meet Events');
-  } else {
-    eventsSheet.clear();
-  }
-
-  // Set up headers
-  const headers = [
-    'Event #',
-    'Event Name',
-    'Is Relay',
-    'Has JV',
-    'JV Variant Name',
-    'Varsity Max (per gender)',
-    'JV Max (per gender)',
-    'Gender',
-    'Order',
-    'Locked?',
-  ];
-
-  eventsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-
-  // Add event data
-  const eventData = hsEvents.map(event => [
-    event.eventNum,
-    event.eventName,
-    event.isRelay,
-    event.hasJV,
-    event.jvVariantName,
-    event.varsityMax,
-    event.jvMax,
-    event.gender,
-    event.order,
-    event.locked,
-  ]);
-
-  eventsSheet
-    .getRange(2, 1, eventData.length, headers.length)
-    .setValues(eventData);
-
-  // Format headers
-  const headerRange = eventsSheet.getRange(1, 1, 1, headers.length);
-  headerRange.setBackground('#1c4587');
-  headerRange.setFontColor('#ffffff');
-  headerRange.setFontWeight('bold');
-
-  // Set up data validation for checkbox columns
-  const hasJVRange = eventsSheet.getRange(2, 4, eventData.length, 1);
-  const isRelayRange = eventsSheet.getRange(2, 3, eventData.length, 1);
-  const lockedRange = eventsSheet.getRange(2, 10, eventData.length, 1);
-
-  const checkboxRule = SpreadsheetApp.newDataValidation()
-    .requireCheckbox()
-    .build();
-
-  hasJVRange.setDataValidation(checkboxRule);
-  isRelayRange.setDataValidation(checkboxRule);
-  lockedRange.setDataValidation(checkboxRule);
-
-  // Color code rows by event type
-  for (let i = 0; i < eventData.length; i++) {
-    const rowNum = i + 2;
-    const isRelay = eventData[i][2];
-    const hasJV = eventData[i][3];
-    const rowRange = eventsSheet.getRange(rowNum, 1, 1, headers.length);
-
-    if (isRelay) {
-      rowRange.setBackground('#e8f5e8'); // Light green for relays
-    } else if (!hasJV) {
-      rowRange.setBackground('#ffe6e6'); // Light red for varsity-only events
+    // Get or create HS Meet Events sheet
+    let eventsSheet = ss.getSheetByName('HS Meet Events');
+    if (!eventsSheet) {
+      eventsSheet = ss.insertSheet('HS Meet Events');
     } else {
-      rowRange.setBackground('#f0f8ff'); // Light blue for individual events with JV
+      eventsSheet.clear();
     }
-  }
 
-  // Auto-resize columns
-  eventsSheet.autoResizeColumns(1, headers.length);
+    // Set up headers
+    const headers = [
+      'Event #',
+      'Event Name',
+      'Is Relay',
+      'Has JV',
+      'JV Variant Name',
+      'Varsity Max (per gender)',
+      'JV Max (per gender)',
+      'Gender',
+      'Order',
+      'Locked?',
+    ];
 
-  console.log(`Set up ${hsEvents.length} HS swim meet events`);
+    eventsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+
+    // Add event data
+    const eventData = hsEvents.map(event => [
+      event.eventNum,
+      event.eventName,
+      event.isRelay,
+      event.hasJV,
+      event.jvVariantName,
+      event.varsityMax,
+      event.jvMax,
+      event.gender,
+      event.order,
+      event.locked,
+    ]);
+
+    eventsSheet
+      .getRange(2, 1, eventData.length, headers.length)
+      .setValues(eventData);
+
+    // Format headers
+    const headerRange = eventsSheet.getRange(1, 1, 1, headers.length);
+    headerRange.setBackground('#1c4587');
+    headerRange.setFontColor('#ffffff');
+    headerRange.setFontWeight('bold');
+
+    // Set up data validation for checkbox columns
+    const hasJVRange = eventsSheet.getRange(2, 4, eventData.length, 1);
+    const isRelayRange = eventsSheet.getRange(2, 3, eventData.length, 1);
+    const lockedRange = eventsSheet.getRange(2, 10, eventData.length, 1);
+
+    const checkboxRule = SpreadsheetApp.newDataValidation()
+      .requireCheckbox()
+      .build();
+
+    hasJVRange.setDataValidation(checkboxRule);
+    isRelayRange.setDataValidation(checkboxRule);
+    lockedRange.setDataValidation(checkboxRule);
+
+    // Color code rows by event type
+    for (let i = 0; i < eventData.length; i++) {
+      const rowNum = i + 2;
+      const isRelay = eventData[i][2];
+      const hasJV = eventData[i][3];
+      const rowRange = eventsSheet.getRange(rowNum, 1, 1, headers.length);
+
+      if (isRelay) {
+        rowRange.setBackground('#e8f5e8'); // Light green for relays
+      } else if (!hasJV) {
+        rowRange.setBackground('#ffe6e6'); // Light red for varsity-only events
+      } else {
+        rowRange.setBackground('#f0f8ff'); // Light blue for individual events with JV
+      }
+    }
+
+    // Auto-resize columns
+    eventsSheet.autoResizeColumns(1, headers.length);
+
+    console.log(`Set up ${hsEvents.length} HS swim meet events`);
   } catch (error) {
     console.error('Error in HSMeet_buildOrRefreshEventsSheet:', error);
     throw new Error(`Failed to create HS Meet Events sheet: ${error.message}`);
@@ -8790,71 +8858,73 @@ function HSMeet_buildOrRefreshAssignmentsSheet() {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Get or create HS Meet Assignments sheet
-  let assignmentsSheet = ss.getSheetByName('HS Meet Assignments');
-  if (!assignmentsSheet) {
-    assignmentsSheet = ss.insertSheet('HS Meet Assignments');
-  } else {
-    assignmentsSheet.clear();
-  }
+    // Get or create HS Meet Assignments sheet
+    let assignmentsSheet = ss.getSheetByName('HS Meet Assignments');
+    if (!assignmentsSheet) {
+      assignmentsSheet = ss.insertSheet('HS Meet Assignments');
+    } else {
+      assignmentsSheet.clear();
+    }
 
-  // Set up headers for assignments sheet
-  const headers = [
-    'Event #',
-    'Event Name',
-    'Level',
-    'Gender',
-    'Heat',
-    'Lane',
-    'Swimmer',
-    'Leg 1',
-    'Leg 2',
-    'Leg 3',
-    'Leg 4',
-    'Locked?',
-    'Notes',
-    // Hidden helper columns for validation
-    'IsSwimmerViolation',
-    'IsEventOverflow',
-  ];
+    // Set up headers for assignments sheet
+    const headers = [
+      'Event #',
+      'Event Name',
+      'Level',
+      'Gender',
+      'Heat',
+      'Lane',
+      'Swimmer',
+      'Leg 1',
+      'Leg 2',
+      'Leg 3',
+      'Leg 4',
+      'Locked?',
+      'Notes',
+      // Hidden helper columns for validation
+      'IsSwimmerViolation',
+      'IsEventOverflow',
+    ];
 
-  assignmentsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    assignmentsSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
 
-  // Format headers
-  const headerRange = assignmentsSheet.getRange(1, 1, 1, headers.length);
-  headerRange.setBackground('#1c4587');
-  headerRange.setFontColor('#ffffff');
-  headerRange.setFontWeight('bold');
+    // Format headers
+    const headerRange = assignmentsSheet.getRange(1, 1, 1, headers.length);
+    headerRange.setBackground('#1c4587');
+    headerRange.setFontColor('#ffffff');
+    headerRange.setFontWeight('bold');
 
-  // Hide helper columns (last 2 columns)
-  assignmentsSheet.hideColumns(headers.length - 1, 2);
+    // Hide helper columns (last 2 columns)
+    assignmentsSheet.hideColumns(headers.length - 1, 2);
 
-  // Set up data validation for Level column
-  const levelRule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(['V', 'JV'])
-    .setAllowInvalid(false)
-    .setHelpText('V = Varsity, JV = Junior Varsity')
-    .build();
+    // Set up data validation for Level column
+    const levelRule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(['V', 'JV'])
+      .setAllowInvalid(false)
+      .setHelpText('V = Varsity, JV = Junior Varsity')
+      .build();
 
-  // Set up data validation for Gender column
-  const genderRule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(['M', 'F'])
-    .setAllowInvalid(false)
-    .setHelpText('M = Male, F = Female')
-    .build();
+    // Set up data validation for Gender column
+    const genderRule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(['M', 'F'])
+      .setAllowInvalid(false)
+      .setHelpText('M = Male, F = Female')
+      .build();
 
-  // Set up data validation for Locked column
-  const lockedRule = SpreadsheetApp.newDataValidation()
-    .requireCheckbox()
-    .build();
+    // Set up data validation for Locked column
+    const lockedRule = SpreadsheetApp.newDataValidation()
+      .requireCheckbox()
+      .build();
 
-  // Auto-resize visible columns
-  assignmentsSheet.autoResizeColumns(1, headers.length - 2);
+    // Auto-resize visible columns
+    assignmentsSheet.autoResizeColumns(1, headers.length - 2);
 
-  console.log('Set up HS Meet Assignments sheet');
+    console.log('Set up HS Meet Assignments sheet');
   } catch (error) {
     console.error('Error in HSMeet_buildOrRefreshAssignmentsSheet:', error);
-    throw new Error(`Failed to create HS Meet Assignments sheet: ${error.message}`);
+    throw new Error(
+      `Failed to create HS Meet Assignments sheet: ${error.message}`
+    );
   }
 }
 
@@ -8865,46 +8935,48 @@ function HSMeet_buildOrRefreshSummarySheet() {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Get or create HS Swimmer Event Summary sheet
-  let summarySheet = ss.getSheetByName('HS Swimmer Event Summary');
-  if (!summarySheet) {
-    summarySheet = ss.insertSheet('HS Swimmer Event Summary');
-  } else {
-    summarySheet.clear();
-  }
+    // Get or create HS Swimmer Event Summary sheet
+    let summarySheet = ss.getSheetByName('HS Swimmer Event Summary');
+    if (!summarySheet) {
+      summarySheet = ss.insertSheet('HS Swimmer Event Summary');
+    } else {
+      summarySheet.clear();
+    }
 
-  // Set up headers for summary sheet
-  const headers = [
-    'Swimmer',
-    'Gender',
-    'Grade/Team',
-    '# Individual',
-    '# Relay',
-    'Constraint OK?',
-    'Events List',
-    'Over-Assignments',
-  ];
+    // Set up headers for summary sheet
+    const headers = [
+      'Swimmer',
+      'Gender',
+      'Grade/Team',
+      '# Individual',
+      '# Relay',
+      'Constraint OK?',
+      'Events List',
+      'Over-Assignments',
+    ];
 
-  summarySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    summarySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
 
-  // Format headers
-  const headerRange = summarySheet.getRange(1, 1, 1, headers.length);
-  headerRange.setBackground('#1c4587');
-  headerRange.setFontColor('#ffffff');
-  headerRange.setFontWeight('bold');
+    // Format headers
+    const headerRange = summarySheet.getRange(1, 1, 1, headers.length);
+    headerRange.setBackground('#1c4587');
+    headerRange.setFontColor('#ffffff');
+    headerRange.setFontWeight('bold');
 
-  // Set up data validation for Constraint OK column
-  const constraintRule = SpreadsheetApp.newDataValidation()
-    .requireCheckbox()
-    .build();
+    // Set up data validation for Constraint OK column
+    const constraintRule = SpreadsheetApp.newDataValidation()
+      .requireCheckbox()
+      .build();
 
-  // Auto-resize columns
-  summarySheet.autoResizeColumns(1, headers.length);
+    // Auto-resize columns
+    summarySheet.autoResizeColumns(1, headers.length);
 
-  console.log('Set up HS Swimmer Event Summary sheet');
+    console.log('Set up HS Swimmer Event Summary sheet');
   } catch (error) {
     console.error('Error in HSMeet_buildOrRefreshSummarySheet:', error);
-    throw new Error(`Failed to create HS Swimmer Event Summary sheet: ${error.message}`);
+    throw new Error(
+      `Failed to create HS Swimmer Event Summary sheet: ${error.message}`
+    );
   }
 }
 
@@ -8955,94 +9027,94 @@ function HSMeet_generateSmartAssignments() {
 function HSMeet_loadSwimmerData(swimmersSheet) {
   const swimmers = [];
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
+
   // Try to get tryout rankings data
   const rankingsSheet = ss.getSheetByName('Tryout Rankings');
   let rankingsData = {};
-  
+
   if (rankingsSheet) {
     rankingsData = HSMeet_loadTryoutRankings(rankingsSheet);
   }
-  
+
   const lastRow = swimmersSheet.getLastRow();
-    if (lastRow < 2) return swimmers;
+  if (lastRow < 2) return swimmers;
 
-    // Get headers to find column positions
-    const headers = swimmersSheet
-      .getRange(1, 1, 1, swimmersSheet.getLastColumn())
-      .getValues()[0];
-    const nameCol = 1; // A column
-    const genderCol = headers.indexOf('Gender') + 1;
-    const levelCol = headers.indexOf('Level') + 1;
-    const gradeCol = headers.indexOf('Grade') + 1;
+  // Get headers to find column positions
+  const headers = swimmersSheet
+    .getRange(1, 1, 1, swimmersSheet.getLastColumn())
+    .getValues()[0];
+  const nameCol = 1; // A column
+  const genderCol = headers.indexOf('Gender') + 1;
+  const levelCol = headers.indexOf('Level') + 1;
+  const gradeCol = headers.indexOf('Grade') + 1;
 
-    // Get swimmer data
-    const data = swimmersSheet
-      .getRange(2, 1, lastRow - 1, swimmersSheet.getLastColumn())
-      .getValues();
+  // Get swimmer data
+  const data = swimmersSheet
+    .getRange(2, 1, lastRow - 1, swimmersSheet.getLastColumn())
+    .getValues();
 
-    for (let i = 0; i < data.length; i++) {
-      const name = (data[i][0] || '').toString().trim();
-      if (!name) continue;
+  for (let i = 0; i < data.length; i++) {
+    const name = (data[i][0] || '').toString().trim();
+    if (!name) continue;
 
-      const gender =
-        genderCol > 0
-          ? (data[i][genderCol - 1] || '').toString().trim().toUpperCase()
-          : '';
-      const level =
-        levelCol > 0
-          ? (data[i][levelCol - 1] || '').toString().trim().toUpperCase()
-          : '';
-      const grade =
-        gradeCol > 0 ? (data[i][gradeCol - 1] || '').toString().trim() : '';
+    const gender =
+      genderCol > 0
+        ? (data[i][genderCol - 1] || '').toString().trim().toUpperCase()
+        : '';
+    const level =
+      levelCol > 0
+        ? (data[i][levelCol - 1] || '').toString().trim().toUpperCase()
+        : '';
+    const grade =
+      gradeCol > 0 ? (data[i][gradeCol - 1] || '').toString().trim() : '';
 
-      // Get ranking data for this swimmer
-      const rankingInfo = rankingsData[name] || {};
+    // Get ranking data for this swimmer
+    const rankingInfo = rankingsData[name] || {};
 
-      swimmers.push({
-        name: name,
-        gender:
-          gender === 'M' || gender === 'MALE'
-            ? 'M'
-            : gender === 'F' || gender === 'FEMALE'
-              ? 'F'
-              : '',
-        level:
-          level === 'VARSITY' || level === 'V'
-            ? 'V'
-            : level === 'JV' || level === 'JUNIOR VARSITY'
-              ? 'JV'
-              : 'V',
-        grade: grade,
-        individualCount: 0,
-        relayCount: 0,
-        events: [],
-        // Add ranking data
-        overallRank: rankingInfo.overallRank || 999,
-        avgRank: rankingInfo.avgRank || 999,
-        bestEvent: rankingInfo.bestEvent || '',
-        eventRanks: rankingInfo.eventRanks || {},
-        eventTimes: rankingInfo.eventTimes || {},
-      });
-    }
-
-    console.log(`Loaded ${swimmers.length} swimmers with ranking data`);
-    return swimmers;
+    swimmers.push({
+      name: name,
+      gender:
+        gender === 'M' || gender === 'MALE'
+          ? 'M'
+          : gender === 'F' || gender === 'FEMALE'
+            ? 'F'
+            : '',
+      level:
+        level === 'VARSITY' || level === 'V'
+          ? 'V'
+          : level === 'JV' || level === 'JUNIOR VARSITY'
+            ? 'JV'
+            : 'V',
+      grade: grade,
+      individualCount: 0,
+      relayCount: 0,
+      events: [],
+      // Add ranking data
+      overallRank: rankingInfo.overallRank || 999,
+      avgRank: rankingInfo.avgRank || 999,
+      bestEvent: rankingInfo.bestEvent || '',
+      eventRanks: rankingInfo.eventRanks || {},
+      eventTimes: rankingInfo.eventTimes || {},
+    });
   }
+
+  console.log(`Loaded ${swimmers.length} swimmers with ranking data`);
+  return swimmers;
+}
 
 /**
  * Load tryout rankings data from the Tryout Rankings sheet
  */
 function HSMeet_loadTryoutRankings(rankingsSheet) {
   const rankingsData = {};
-  
+
   try {
     const data = rankingsSheet.getDataRange().getValues();
-    
+
     // Find the start of each gender section
     let maleStartRow = -1;
     let femaleStartRow = -1;
-    
+
     for (let i = 0; i < data.length; i++) {
       const cellValue = data[i][0] ? data[i][0].toString().trim() : '';
       if (cellValue.includes('Male Tryout Rankings')) {
@@ -9051,21 +9123,20 @@ function HSMeet_loadTryoutRankings(rankingsSheet) {
         femaleStartRow = i + 2; // Skip the header line
       }
     }
-    
+
     // Process male rankings
     if (maleStartRow >= 0) {
       HSMeet_parseRankingsSection(data, maleStartRow, rankingsData, 'M');
     }
-    
+
     // Process female rankings
     if (femaleStartRow >= 0) {
       HSMeet_parseRankingsSection(data, femaleStartRow, rankingsData, 'F');
     }
-    
   } catch (e) {
     console.log('Error loading tryout rankings:', e);
   }
-  
+
   return rankingsData;
 }
 
@@ -9078,45 +9149,45 @@ function HSMeet_parseRankingsSection(data, startRow, rankingsData, gender) {
   while (headerRow < data.length && !data[headerRow][1]) {
     headerRow++;
   }
-  
+
   if (headerRow >= data.length) return;
-  
+
   const headers = data[headerRow];
-  
+
   // Process each swimmer row
   for (let i = headerRow + 1; i < data.length; i++) {
     const row = data[i];
     if (!row[1]) break; // Stop when we hit an empty name
-    
+
     const overallRank = row[0] || 999;
     const name = (row[1] || '').toString().trim();
     const avgRank = row[2] || 999;
     const bestRank = row[3] || 999;
     const bestEvent = (row[4] || '').toString().trim();
-    
+
     if (!name) continue;
-    
+
     // Parse event rankings and times
     const eventRanks = {};
     const eventTimes = {};
-    
+
     // Event columns start at index 5 (50 Free, 100 Free, etc.)
     for (let j = 5; j < headers.length && j < row.length; j++) {
       const header = (headers[j] || '').toString().trim();
       const cellValue = (row[j] || '').toString().trim();
-      
+
       if (header && cellValue) {
         // Extract event name from header like "50 Free (Rank)"
         const eventMatch = header.match(/^(.+?)\s*\(/);
         if (eventMatch) {
           const eventName = eventMatch[1].trim();
-          
+
           // Parse rank and time from cell like "4 (00:24.48)"
           const cellMatch = cellValue.match(/^(\d+)\s*\((.+?)\)/);
           if (cellMatch) {
             const rank = parseInt(cellMatch[1]);
             const time = cellMatch[2].trim();
-            
+
             eventRanks[eventName] = rank;
             if (time !== 'No Time') {
               eventTimes[eventName] = time;
@@ -9125,7 +9196,7 @@ function HSMeet_parseRankingsSection(data, startRow, rankingsData, gender) {
         }
       }
     }
-    
+
     rankingsData[name] = {
       gender: gender,
       overallRank: parseInt(overallRank),
@@ -9200,151 +9271,380 @@ function HSMeet_clearUnlockedAssignments(assignmentsSheet) {
  * Generate constraint-based assignments using the 2I+2R or 1I+3R rule with tryout ranking prioritization
  */
 function HSMeet_generateConstraintBasedAssignments(swimmers, events) {
-    const assignments = [];
+  const assignments = [];
 
-    // Create pools of swimmers by gender and level
-    const swimmerPools = {
-      M_V: swimmers.filter(s => s.gender === 'M' && s.level === 'V'),
-      M_JV: swimmers.filter(s => s.gender === 'M' && s.level === 'JV'),
-      F_V: swimmers.filter(s => s.gender === 'F' && s.level === 'V'),
-      F_JV: swimmers.filter(s => s.gender === 'F' && s.level === 'JV'),
-    };
+  // Create pools of swimmers by gender and level
+  const swimmerPools = {
+    M_V: swimmers.filter(s => s.gender === 'M' && s.level === 'V'),
+    M_JV: swimmers.filter(s => s.gender === 'M' && s.level === 'JV'),
+    F_V: swimmers.filter(s => s.gender === 'F' && s.level === 'V'),
+    F_JV: swimmers.filter(s => s.gender === 'F' && s.level === 'JV'),
+  };
 
-    // Reset swimmer counts
-    swimmers.forEach(s => {
-      s.individualCount = 0;
-      s.relayCount = 0;
-      s.events = [];
+  // Reset swimmer counts
+  swimmers.forEach(s => {
+    s.individualCount = 0;
+    s.relayCount = 0;
+    s.events = [];
+  });
+
+  // PHASE 1: Assign swimmers to their best events first
+  console.log('Phase 1: Assigning swimmers to their best events...');
+  HSMeet_assignBestEvents(swimmers, events, assignments, swimmerPools);
+
+  // PHASE 2: Fill remaining spots based on event rankings and swimmer availability
+  console.log('Phase 2: Filling remaining spots by rankings...');
+  HSMeet_fillRemainingSpots(swimmers, events, assignments, swimmerPools);
+
+  // PHASE 3: Assign relays
+  console.log('Phase 3: Assigning relay teams...');
+  HSMeet_assignRelays(swimmers, events, assignments, swimmerPools);
+
+  return assignments;
+}
+
+/**
+ * Phase 1: Assign each swimmer to their best event if possible
+ */
+function HSMeet_assignBestEvents(swimmers, events, assignments, swimmerPools) {
+  // Sort swimmers by overall ranking (best first)
+  const sortedSwimmers = swimmers
+    .filter(s => s.bestEvent)
+    .sort((a, b) => a.overallRank - b.overallRank);
+
+  for (const swimmer of sortedSwimmers) {
+    if (swimmer.individualCount >= 2) continue; // Already at max individuals
+
+    // Find the event that matches their best event
+    const bestEvent = HSMeet_findEventByName(events, swimmer.bestEvent);
+    if (!bestEvent || bestEvent.locked || bestEvent.isRelay) continue;
+
+    // Try to assign to varsity level first, then JV if needed
+    const levels = swimmer.level === 'V' ? ['V', 'JV'] : ['JV'];
+
+    for (const level of levels) {
+      if (!bestEvent.hasJV && level === 'JV') continue;
+      if (level === 'V' && bestEvent.varsityMax <= 0) continue;
+      if (level === 'JV' && bestEvent.jvMax <= 0) continue;
+
+      const maxForLevel =
+        level === 'V' ? bestEvent.varsityMax : bestEvent.jvMax;
+      const currentAssignments = HSMeet_countAssignments(
+        assignments,
+        bestEvent.eventNum,
+        level,
+        swimmer.gender
+      );
+
+      if (
+        currentAssignments < maxForLevel &&
+        HSMeet_canAssignSwimmer(swimmer, bestEvent, level)
+      ) {
+        HSMeet_assignSwimmerToEvent(
+          assignments,
+          swimmer,
+          bestEvent,
+          level,
+          swimmer.gender,
+          1,
+          currentAssignments + 1
+        );
+        swimmer.individualCount++;
+        swimmer.events.push({
+          eventNum: bestEvent.eventNum,
+          eventName: bestEvent.eventName,
+          level: level,
+          type: 'Individual',
+          priority: 'Best Event',
+        });
+        console.log(
+          `Assigned ${swimmer.name} to best event: ${bestEvent.eventName} (${level})`
+        );
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Phase 2: Fill remaining individual event spots based on event rankings
+ */
+function HSMeet_fillRemainingSpots(
+  swimmers,
+  events,
+  assignments,
+  swimmerPools
+) {
+  // Process events in order of importance (lower event numbers typically more important)
+  const sortedEvents = events
+    .filter(e => !e.locked && !e.isRelay)
+    .sort((a, b) => a.order - b.order);
+
+  for (const event of sortedEvents) {
+    // Fill Varsity spots
+    if (event.varsityMax > 0) {
+      HSMeet_fillEventSpots(swimmers, event, 'V', assignments, swimmerPools);
+    }
+
+    // Fill JV spots
+    if (event.hasJV && event.jvMax > 0) {
+      HSMeet_fillEventSpots(swimmers, event, 'JV', assignments, swimmerPools);
+    }
+  }
+}
+
+/**
+ * Fill spots for a specific event and level using ranking-based priority
+ */
+function HSMeet_fillEventSpots(
+  swimmers,
+  event,
+  level,
+  assignments,
+  swimmerPools
+) {
+  const maxForLevel = level === 'V' ? event.varsityMax : event.jvMax;
+  const genders = ['M', 'F'];
+
+  for (const gender of genders) {
+    const currentAssignments = HSMeet_countAssignments(
+      assignments,
+      event.eventNum,
+      level,
+      gender
+    );
+    const spotsNeeded = maxForLevel - currentAssignments;
+
+    if (spotsNeeded <= 0) continue;
+
+    // Get eligible swimmers for this event/level/gender
+    const poolKey = `${gender}_${level}`;
+    const candidateSwimmers = swimmerPools[poolKey].filter(
+      swimmer =>
+        HSMeet_canAssignSwimmer(swimmer, event, level) &&
+        !HSMeet_isSwimmerAssignedToEvent(swimmer, event.eventNum) &&
+        swimmer.individualCount < 2 // Still room for more individual events
+    );
+
+    // Sort candidates by their ranking in this specific event (best rank first)
+    candidateSwimmers.sort((a, b) => {
+      const aRank = a.eventRanks[event.eventName] || 999;
+      const bRank = b.eventRanks[event.eventName] || 999;
+
+      if (aRank !== bRank) return aRank - bRank;
+
+      // If same event rank, use overall ranking
+      return a.overallRank - b.overallRank;
     });
 
-    // PHASE 1: Assign swimmers to their best events first
-    console.log('Phase 1: Assigning swimmers to their best events...');
-    HSMeet_assignBestEvents(swimmers, events, assignments, swimmerPools);
+    // Assign the best available swimmers
+    const toAssign = Math.min(spotsNeeded, candidateSwimmers.length);
 
-    // PHASE 2: Fill remaining spots based on event rankings and swimmer availability
-    console.log('Phase 2: Filling remaining spots by rankings...');
-    HSMeet_fillRemainingSpots(swimmers, events, assignments, swimmerPools);
+    for (let i = 0; i < toAssign; i++) {
+      const swimmer = candidateSwimmers[i];
 
-    // PHASE 3: Assign relays
-    console.log('Phase 3: Assigning relay teams...');
-    HSMeet_assignRelays(swimmers, events, assignments, swimmerPools);
+      HSMeet_assignSwimmerToEvent(
+        assignments,
+        swimmer,
+        event,
+        level,
+        gender,
+        1,
+        currentAssignments + i + 1
+      );
 
-    return assignments;
-  }
-
-  /**
-   * Phase 1: Assign each swimmer to their best event if possible
-   */
-function HSMeet_assignBestEvents(swimmers, events, assignments, swimmerPools) {
-    // Sort swimmers by overall ranking (best first)
-    const sortedSwimmers = swimmers
-      .filter(s => s.bestEvent)
-      .sort((a, b) => a.overallRank - b.overallRank);
-
-    for (const swimmer of sortedSwimmers) {
-      if (swimmer.individualCount >= 2) continue; // Already at max individuals
-
-      // Find the event that matches their best event
-      const bestEvent = HSMeet_findEventByName(events, swimmer.bestEvent);
-      if (!bestEvent || bestEvent.locked || bestEvent.isRelay) continue;
-
-      // Try to assign to varsity level first, then JV if needed
-      const levels = swimmer.level === 'V' ? ['V', 'JV'] : ['JV'];
-      
-      for (const level of levels) {
-        if (!bestEvent.hasJV && level === 'JV') continue;
-        if (level === 'V' && bestEvent.varsityMax <= 0) continue;
-        if (level === 'JV' && bestEvent.jvMax <= 0) continue;
-
-        const maxForLevel = level === 'V' ? bestEvent.varsityMax : bestEvent.jvMax;
-        const currentAssignments = HSMeet_countAssignments(assignments, bestEvent.eventNum, level, swimmer.gender);
-
-        if (currentAssignments < maxForLevel && HSMeet_canAssignSwimmer(swimmer, bestEvent, level)) {
-          HSMeet_assignSwimmerToEvent(
-            assignments,
-            swimmer,
-            bestEvent,
-            level,
-            swimmer.gender,
-            1,
-            currentAssignments + 1
-          );
-          swimmer.individualCount++;
-          swimmer.events.push({
-            eventNum: bestEvent.eventNum,
-            eventName: bestEvent.eventName,
-            level: level,
-            type: 'Individual',
-            priority: 'Best Event',
-          });
-          console.log(`Assigned ${swimmer.name} to best event: ${bestEvent.eventName} (${level})`);
-          break;
-        }
-      }
-    }
-  }
-
-  /**
-   * Phase 2: Fill remaining individual event spots based on event rankings
-   */
-function HSMeet_fillRemainingSpots(swimmers, events, assignments, swimmerPools) {
-    // Process events in order of importance (lower event numbers typically more important)
-    const sortedEvents = events
-      .filter(e => !e.locked && !e.isRelay)
-      .sort((a, b) => a.order - b.order);
-
-    for (const event of sortedEvents) {
-      // Fill Varsity spots
-      if (event.varsityMax > 0) {
-        HSMeet_fillEventSpots(swimmers, event, 'V', assignments, swimmerPools);
-      }
-
-      // Fill JV spots
-      if (event.hasJV && event.jvMax > 0) {
-        HSMeet_fillEventSpots(swimmers, event, 'JV', assignments, swimmerPools);
-      }
-    }
-  }
-
-  /**
-   * Fill spots for a specific event and level using ranking-based priority
-   */
-function HSMeet_fillEventSpots(swimmers, event, level, assignments, swimmerPools) {
-    const maxForLevel = level === 'V' ? event.varsityMax : event.jvMax;
-    const genders = ['M', 'F'];
-
-    for (const gender of genders) {
-      const currentAssignments = HSMeet_countAssignments(assignments, event.eventNum, level, gender);
-      const spotsNeeded = maxForLevel - currentAssignments;
-
-      if (spotsNeeded <= 0) continue;
-
-      // Get eligible swimmers for this event/level/gender
-      const poolKey = `${gender}_${level}`;
-      const candidateSwimmers = swimmerPools[poolKey]
-        .filter(swimmer => 
-          HSMeet_canAssignSwimmer(swimmer, event, level) &&
-          !HSMeet_isSwimmerAssignedToEvent(swimmer, event.eventNum) &&
-          swimmer.individualCount < 2 // Still room for more individual events
-        );
-
-      // Sort candidates by their ranking in this specific event (best rank first)
-      candidateSwimmers.sort((a, b) => {
-        const aRank = a.eventRanks[event.eventName] || 999;
-        const bRank = b.eventRanks[event.eventName] || 999;
-        
-        if (aRank !== bRank) return aRank - bRank;
-        
-        // If same event rank, use overall ranking
-        return a.overallRank - b.overallRank;
+      swimmer.individualCount++;
+      swimmer.events.push({
+        eventNum: event.eventNum,
+        eventName: event.eventName,
+        level: level,
+        type: 'Individual',
+        priority: 'Event Ranking',
       });
 
-      // Assign the best available swimmers
-      const toAssign = Math.min(spotsNeeded, candidateSwimmers.length);
-      
-      for (let i = 0; i < toAssign; i++) {
-        const swimmer = candidateSwimmers[i];
-        
+      console.log(
+        `Assigned ${swimmer.name} to ${event.eventName} (${level}) - Event rank: ${swimmer.eventRanks[event.eventName] || 'unranked'}`
+      );
+    }
+  }
+}
+
+/**
+ * Phase 3: Assign relay teams based on sprint rankings
+ */
+function HSMeet_assignRelays(swimmers, events, assignments, swimmerPools) {
+  const relayEvents = events.filter(e => !e.locked && e.isRelay);
+
+  for (const event of relayEvents) {
+    // Assign Varsity relays
+    if (event.varsityMax > 0) {
+      HSMeet_assignRelayTeams(swimmers, event, 'V', assignments, swimmerPools);
+    }
+
+    // Assign JV relays
+    if (event.hasJV && event.jvMax > 0) {
+      HSMeet_assignRelayTeams(swimmers, event, 'JV', assignments, swimmerPools);
+    }
+  }
+}
+
+/**
+ * Assign relay teams for a specific event and level
+ */
+function HSMeet_assignRelayTeams(
+  swimmers,
+  event,
+  level,
+  assignments,
+  swimmerPools
+) {
+  const maxTeams = level === 'V' ? event.varsityMax : event.jvMax;
+  const genders = ['M', 'F'];
+
+  for (const gender of genders) {
+    const currentTeams = HSMeet_countAssignments(
+      assignments,
+      event.eventNum,
+      level,
+      gender
+    );
+    const teamsNeeded = maxTeams - currentTeams;
+
+    if (teamsNeeded <= 0) continue;
+
+    // Get eligible swimmers for relays
+    const poolKey = `${gender}_${level}`;
+    const candidateSwimmers = swimmerPools[poolKey].filter(swimmer =>
+      HSMeet_canAssignSwimmer(swimmer, event, level)
+    );
+
+    // Sort by sprint ability (50 Free and 100 Free rankings for most relays)
+    candidateSwimmers.sort((a, b) => {
+      let aScore =
+        (a.eventRanks['50 Free'] || 999) + (a.eventRanks['100 Free'] || 999);
+      let bScore =
+        (b.eventRanks['50 Free'] || 999) + (b.eventRanks['100 Free'] || 999);
+
+      // For medley relays, also consider stroke rankings
+      if (event.eventName.includes('Medley')) {
+        aScore +=
+          (a.eventRanks['100 Back'] || 999) +
+          (a.eventRanks['100 Breast'] || 999) +
+          (a.eventRanks['100 Fly'] || 999);
+        bScore +=
+          (b.eventRanks['100 Back'] || 999) +
+          (b.eventRanks['100 Breast'] || 999) +
+          (b.eventRanks['100 Fly'] || 999);
+      }
+
+      return aScore - bScore;
+    });
+
+    // Form relay teams (4 swimmers per team)
+    for (let team = 0; team < teamsNeeded; team++) {
+      const teamStartIndex = team * 4;
+      if (teamStartIndex + 3 >= candidateSwimmers.length) break;
+
+      // Assign 4 swimmers to this relay team
+      for (let leg = 1; leg <= 4; leg++) {
+        const swimmer = candidateSwimmers[teamStartIndex + leg - 1];
+
+        HSMeet_assignSwimmerToRelay(
+          assignments,
+          swimmer,
+          event,
+          level,
+          gender,
+          team + 1,
+          leg
+        );
+
+        swimmer.relayCount++;
+        swimmer.events.push({
+          eventNum: event.eventNum,
+          eventName: event.eventName,
+          level: level,
+          type: 'Relay',
+          leg: leg,
+          priority: 'Sprint Ranking',
+        });
+
+        console.log(
+          `Assigned ${swimmer.name} to ${event.eventName} (${level}) - Leg ${leg}`
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Helper function to find an event by name
+ */
+function HSMeet_findEventByName(events, eventName) {
+  return events.find(
+    e =>
+      e.eventName === eventName ||
+      e.eventName.includes(eventName) ||
+      eventName.includes(e.eventName)
+  );
+}
+
+/**
+ * Helper function to count current assignments for an event/level/gender
+ */
+function HSMeet_countAssignments(assignments, eventNum, level, gender) {
+  return assignments.filter(
+    a => a.eventNum === eventNum && a.level === level && a.gender === gender
+  ).length;
+}
+
+/**
+ * Helper function to check if a swimmer is already assigned to an event
+ */
+function HSMeet_isSwimmerAssignedToEvent(swimmer, eventNum) {
+  return swimmer.events.some(e => e.eventNum === eventNum);
+}
+
+/**
+ * Assign swimmers to a specific event and level
+ */
+function HSMeet_assignEventLevel(
+  assignments,
+  event,
+  level,
+  swimmerPools,
+  maxAssignments
+) {
+  // For dual meets, assign both male and female swimmers
+  const genders = ['M', 'F'];
+
+  for (const gender of genders) {
+    const poolKey = `${gender}_${level}`;
+    const availableSwimmers = swimmerPools[poolKey];
+
+    if (!availableSwimmers || availableSwimmers.length === 0) continue;
+
+    // Find swimmers who can be assigned to this event without violating constraints
+    const eligibleSwimmers = availableSwimmers.filter(swimmer =>
+      HSMeet_canAssignSwimmer(swimmer, event, level)
+    );
+
+    // Sort by current event count (least assigned first) for balanced distribution
+    eligibleSwimmers.sort((a, b) => {
+      const aTotal = a.individualCount + a.relayCount;
+      const bTotal = b.individualCount + b.relayCount;
+      return aTotal - bTotal;
+    });
+
+    // Assign swimmers up to the maximum for this gender/level
+    const toAssign = Math.min(maxAssignments, eligibleSwimmers.length);
+
+    for (let i = 0; i < toAssign; i++) {
+      const swimmer = eligibleSwimmers[i];
+
+      if (event.isRelay) {
+        // For relays, we need 4 swimmers - this is simplified for now
+        // In a full implementation, we'd need relay formation logic
         HSMeet_assignSwimmerToEvent(
           assignments,
           swimmer,
@@ -9352,259 +9652,123 @@ function HSMeet_fillEventSpots(swimmers, event, level, assignments, swimmerPools
           level,
           gender,
           1,
-          currentAssignments + i + 1
+          1
         );
-        
+        swimmer.relayCount++;
+      } else {
+        // Individual event
+        HSMeet_assignSwimmerToEvent(
+          assignments,
+          swimmer,
+          event,
+          level,
+          gender,
+          1,
+          i + 1
+        );
         swimmer.individualCount++;
-        swimmer.events.push({
-          eventNum: event.eventNum,
-          eventName: event.eventName,
-          level: level,
-          type: 'Individual',
-          priority: 'Event Ranking',
-        });
-        
-        console.log(`Assigned ${swimmer.name} to ${event.eventName} (${level}) - Event rank: ${swimmer.eventRanks[event.eventName] || 'unranked'}`);
-      }
-    }
-  }
-
-  /**
-   * Phase 3: Assign relay teams based on sprint rankings
-   */
-function HSMeet_assignRelays(swimmers, events, assignments, swimmerPools) {
-    const relayEvents = events.filter(e => !e.locked && e.isRelay);
-    
-    for (const event of relayEvents) {
-      // Assign Varsity relays
-      if (event.varsityMax > 0) {
-        HSMeet_assignRelayTeams(swimmers, event, 'V', assignments, swimmerPools);
       }
 
-      // Assign JV relays
-      if (event.hasJV && event.jvMax > 0) {
-        HSMeet_assignRelayTeams(swimmers, event, 'JV', assignments, swimmerPools);
-      }
-    }
-  }
-
-  /**
-   * Assign relay teams for a specific event and level
-   */
-function HSMeet_assignRelayTeams(swimmers, event, level, assignments, swimmerPools) {
-    const maxTeams = level === 'V' ? event.varsityMax : event.jvMax;
-    const genders = ['M', 'F'];
-
-    for (const gender of genders) {
-      const currentTeams = HSMeet_countAssignments(assignments, event.eventNum, level, gender);
-      const teamsNeeded = maxTeams - currentTeams;
-
-      if (teamsNeeded <= 0) continue;
-
-      // Get eligible swimmers for relays
-      const poolKey = `${gender}_${level}`;
-      const candidateSwimmers = swimmerPools[poolKey]
-        .filter(swimmer => HSMeet_canAssignSwimmer(swimmer, event, level));
-
-      // Sort by sprint ability (50 Free and 100 Free rankings for most relays)
-      candidateSwimmers.sort((a, b) => {
-        let aScore = (a.eventRanks['50 Free'] || 999) + (a.eventRanks['100 Free'] || 999);
-        let bScore = (b.eventRanks['50 Free'] || 999) + (b.eventRanks['100 Free'] || 999);
-        
-        // For medley relays, also consider stroke rankings
-        if (event.eventName.includes('Medley')) {
-          aScore += (a.eventRanks['100 Back'] || 999) + (a.eventRanks['100 Breast'] || 999) + (a.eventRanks['100 Fly'] || 999);
-          bScore += (b.eventRanks['100 Back'] || 999) + (b.eventRanks['100 Breast'] || 999) + (b.eventRanks['100 Fly'] || 999);
-        }
-        
-        return aScore - bScore;
+      swimmer.events.push({
+        eventNum: event.eventNum,
+        eventName: event.eventName,
+        level: level,
+        type: event.isRelay ? 'Relay' : 'Individual',
       });
-
-      // Form relay teams (4 swimmers per team)
-      for (let team = 0; team < teamsNeeded; team++) {
-        const teamStartIndex = team * 4;
-        if (teamStartIndex + 3 >= candidateSwimmers.length) break;
-
-        // Assign 4 swimmers to this relay team
-        for (let leg = 1; leg <= 4; leg++) {
-          const swimmer = candidateSwimmers[teamStartIndex + leg - 1];
-          
-          HSMeet_assignSwimmerToRelay(
-            assignments,
-            swimmer,
-            event,
-            level,
-            gender,
-            team + 1,
-            leg
-          );
-          
-          swimmer.relayCount++;
-          swimmer.events.push({
-            eventNum: event.eventNum,
-            eventName: event.eventName,
-            level: level,
-            type: 'Relay',
-            leg: leg,
-            priority: 'Sprint Ranking',
-          });
-          
-          console.log(`Assigned ${swimmer.name} to ${event.eventName} (${level}) - Leg ${leg}`);
-        }
-      }
     }
   }
+}
 
-  /**
-   * Helper function to find an event by name
-   */
-function HSMeet_findEventByName(events, eventName) {
-    return events.find(e => 
-      e.eventName === eventName || 
-      e.eventName.includes(eventName) ||
-      eventName.includes(e.eventName)
-    );
-  }
-
-  /**
-   * Helper function to count current assignments for an event/level/gender
-   */
-function HSMeet_countAssignments(assignments, eventNum, level, gender) {
-    return assignments.filter(a => 
-      a.eventNum === eventNum && 
-      a.level === level && 
-      a.gender === gender
-    ).length;
-  }
-
-  /**
-   * Helper function to check if a swimmer is already assigned to an event
-   */
-function HSMeet_isSwimmerAssignedToEvent(swimmer, eventNum) {
-    return swimmer.events.some(e => e.eventNum === eventNum);
-  }
-
-  /**
-   * Assign swimmers to a specific event and level
-   */
-function HSMeet_assignEventLevel(
-    assignments,
-    event,
-    level,
-    swimmerPools,
-    maxAssignments
-  ) {
-    // For dual meets, assign both male and female swimmers
-    const genders = ['M', 'F'];
-
-    for (const gender of genders) {
-      const poolKey = `${gender}_${level}`;
-      const availableSwimmers = swimmerPools[poolKey];
-
-      if (!availableSwimmers || availableSwimmers.length === 0) continue;
-
-      // Find swimmers who can be assigned to this event without violating constraints
-      const eligibleSwimmers = availableSwimmers.filter(swimmer =>
-        HSMeet_canAssignSwimmer(swimmer, event, level)
-      );
-
-      // Sort by current event count (least assigned first) for balanced distribution
-      eligibleSwimmers.sort((a, b) => {
-        const aTotal = a.individualCount + a.relayCount;
-        const bTotal = b.individualCount + b.relayCount;
-        return aTotal - bTotal;
-      });
-
-      // Assign swimmers up to the maximum for this gender/level
-      const toAssign = Math.min(maxAssignments, eligibleSwimmers.length);
-
-      for (let i = 0; i < toAssign; i++) {
-        const swimmer = eligibleSwimmers[i];
-
-        if (event.isRelay) {
-          // For relays, we need 4 swimmers - this is simplified for now
-          // In a full implementation, we'd need relay formation logic
-          HSMeet_assignSwimmerToEvent(
-            assignments,
-            swimmer,
-            event,
-            level,
-            gender,
-            1,
-            1
-          );
-          swimmer.relayCount++;
-        } else {
-          // Individual event
-          HSMeet_assignSwimmerToEvent(
-            assignments,
-            swimmer,
-            event,
-            level,
-            gender,
-            1,
-            i + 1
-          );
-          swimmer.individualCount++;
-        }
-
-        swimmer.events.push({
-          eventNum: event.eventNum,
-          eventName: event.eventName,
-          level: level,
-          type: event.isRelay ? 'Relay' : 'Individual',
-        });
-      }
-    }
-  }
-
-  /**
-   * Check if a swimmer can be assigned to an event without violating constraints
-   */
+/**
+ * Check if a swimmer can be assigned to an event without violating constraints
+ */
 function HSMeet_canAssignSwimmer(swimmer, event, level) {
-    // Check if swimmer has already reached maximum constraints
-    if (swimmer.individualCount >= 2 && swimmer.relayCount >= 2) return false; // 2I+2R max
-    if (swimmer.individualCount >= 1 && swimmer.relayCount >= 3) return false; // 1I+3R max
+  // Check if swimmer has already reached maximum constraints
+  if (swimmer.individualCount >= 2 && swimmer.relayCount >= 2) return false; // 2I+2R max
+  if (swimmer.individualCount >= 1 && swimmer.relayCount >= 3) return false; // 1I+3R max
 
-    // For individual events, check individual count limit
-    if (!event.isRelay && swimmer.individualCount >= 2) return false;
+  // For individual events, check individual count limit
+  if (!event.isRelay && swimmer.individualCount >= 2) return false;
 
-    // For relay events, check relay count limit
-    if (event.isRelay) {
-      if (swimmer.individualCount === 2 && swimmer.relayCount >= 2) return false; // 2I+2R
-      if (swimmer.individualCount === 1 && swimmer.relayCount >= 3) return false; // 1I+3R
-      if (swimmer.individualCount === 0 && swimmer.relayCount >= 3) return false; // Max 3 relays
-    }
-
-    // Level compatibility check
-    if (level === 'V' && swimmer.level === 'JV') {
-      // JV swimmers can swim varsity in some events, but prefer their own level
-      return true; // Allow for now, ranking will handle priority
-    }
-
-    return true;
+  // For relay events, check relay count limit
+  if (event.isRelay) {
+    if (swimmer.individualCount === 2 && swimmer.relayCount >= 2) return false; // 2I+2R
+    if (swimmer.individualCount === 1 && swimmer.relayCount >= 3) return false; // 1I+3R
+    if (swimmer.individualCount === 0 && swimmer.relayCount >= 3) return false; // Max 3 relays
   }
 
-  /**
-   * Add an assignment to the assignments array (individual events)
-   */
+  // Level compatibility check
+  if (level === 'V' && swimmer.level === 'JV') {
+    // JV swimmers can swim varsity in some events, but prefer their own level
+    return true; // Allow for now, ranking will handle priority
+  }
+
+  return true;
+}
+
+/**
+ * Add an assignment to the assignments array (individual events)
+ */
 function HSMeet_assignSwimmerToEvent(
-    assignments,
-    swimmer,
-    event,
-    level,
-    gender,
-    heat,
-    lane
-  ) {
-    const assignment = {
+  assignments,
+  swimmer,
+  event,
+  level,
+  gender,
+  heat,
+  lane
+) {
+  const assignment = {
+    eventNum: event.eventNum,
+    eventName: event.eventName,
+    level: level,
+    gender: gender,
+    heat: heat,
+    lane: lane,
+    swimmer: swimmer.name,
+    leg1: '',
+    leg2: '',
+    leg3: '',
+    leg4: '',
+    locked: false,
+    notes: '',
+    isSwimmerViolation: false,
+    isEventOverflow: false,
+  };
+
+  assignments.push(assignment);
+}
+
+/**
+ * Add a relay assignment to the assignments array
+ */
+function HSMeet_assignSwimmerToRelay(
+  assignments,
+  swimmer,
+  event,
+  level,
+  gender,
+  heat,
+  leg
+) {
+  // Find existing assignment for this relay team or create new one
+  let assignment = assignments.find(
+    a =>
+      a.eventNum === event.eventNum &&
+      a.level === level &&
+      a.gender === gender &&
+      a.heat === heat
+  );
+
+  if (!assignment) {
+    assignment = {
       eventNum: event.eventNum,
       eventName: event.eventName,
       level: level,
       gender: gender,
       heat: heat,
-      lane: lane,
-      swimmer: swimmer.name,
+      lane: '',
+      swimmer: '',
       leg1: '',
       leg2: '',
       leg3: '',
@@ -9614,283 +9778,285 @@ function HSMeet_assignSwimmerToEvent(
       isSwimmerViolation: false,
       isEventOverflow: false,
     };
-
     assignments.push(assignment);
   }
 
-  /**
-   * Add a relay assignment to the assignments array
-   */
-function HSMeet_assignSwimmerToRelay(
+  // Assign swimmer to the specific leg
+  assignment[`leg${leg}`] = swimmer.name;
+}
+
+/**
+ * Write assignments to the assignments sheet
+ */
+function HSMeet_writeAssignmentsToSheet(assignmentsSheet, assignments) {
+  if (assignments.length === 0) return;
+
+  const data = assignments.map(a => [
+    a.eventNum,
+    a.eventName,
+    a.level,
+    a.gender,
+    a.heat,
+    a.lane,
+    a.swimmer,
+    a.leg1,
+    a.leg2,
+    a.leg3,
+    a.leg4,
+    a.locked,
+    a.notes,
+    a.isSwimmerViolation,
+    a.isEventOverflow,
+  ]);
+
+  const startRow = assignmentsSheet.getLastRow() + 1;
+  assignmentsSheet
+    .getRange(startRow, 1, data.length, data[0].length)
+    .setValues(data);
+
+  console.log(`Wrote ${assignments.length} assignments to sheet`);
+}
+
+/**
+ * Update the summary sheet with swimmer constraint information
+ */
+function HSMeet_updateSummarySheet(summarySheet, swimmers, assignments) {
+  // Clear existing data
+  summarySheet.clear();
+
+  // Restore headers
+  const headers = [
+    'Swimmer',
+    'Gender',
+    'Grade/Team',
+    '# Individual',
+    '# Relay',
+    'Constraint OK?',
+    'Events List',
+    'Over-Assignments',
+  ];
+
+  summarySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+
+  // Format headers
+  const headerRange = summarySheet.getRange(1, 1, 1, headers.length);
+  headerRange.setBackground('#1c4587');
+  headerRange.setFontColor('#ffffff');
+  headerRange.setFontWeight('bold');
+
+  if (swimmers.length === 0) return;
+
+  // Prepare summary data
+  const summaryData = swimmers.map(swimmer => {
+    const constraintOK = HSMeet_checkSwimmerConstraints(swimmer);
+    const eventsList = swimmer.events
+      .map(e => `${e.eventName} (${e.level})`)
+      .join('; ');
+    const overAssignments = HSMeet_getOverAssignments(swimmer);
+
+    return [
+      swimmer.name,
+      swimmer.gender,
+      swimmer.grade || swimmer.level,
+      swimmer.individualCount,
+      swimmer.relayCount,
+      constraintOK,
+      eventsList,
+      overAssignments,
+    ];
+  });
+
+  summarySheet
+    .getRange(2, 1, summaryData.length, headers.length)
+    .setValues(summaryData);
+  summarySheet.autoResizeColumns(1, headers.length);
+
+  console.log(`Updated summary sheet for ${swimmers.length} swimmers`);
+}
+
+/**
+ * Check if a swimmer meets the constraint requirements
+ */
+function HSMeet_checkSwimmerConstraints(swimmer) {
+  const individual = swimmer.individualCount;
+  const relay = swimmer.relayCount;
+
+  // Valid combinations: 2I+2R, 1I+3R, or less
+  if (individual <= 2 && relay <= 2) return true;
+  if (individual <= 1 && relay <= 3) return true;
+
+  return false;
+}
+
+/**
+ * Get over-assignment description for a swimmer
+ */
+function HSMeet_getOverAssignments(swimmer) {
+  const individual = swimmer.individualCount;
+  const relay = swimmer.relayCount;
+
+  if (HSMeet_checkSwimmerConstraints(swimmer)) return '';
+
+  const violations = [];
+  if (individual > 2) violations.push(`${individual}I (max 2)`);
+  if (relay > 3) violations.push(`${relay}R (max 3)`);
+  if (individual > 1 && relay > 2) violations.push('Exceeds 1I+3R or 2I+2R');
+
+  return violations.join(', ');
+}
+
+/**
+ * Add conditional formatting for constraint violations
+ */
+function HSMeet_addConstraintFormatting(assignmentsSheet, summarySheet) {
+  // Add conditional formatting to summary sheet for constraint violations
+  const lastRow = summarySheet.getLastRow();
+  if (lastRow < 2) return;
+
+  const constraintRange = summarySheet.getRange(2, 6, lastRow - 1, 1); // Constraint OK column
+  const overAssignRange = summarySheet.getRange(2, 8, lastRow - 1, 1); // Over-Assignments column
+
+  const rules = [];
+
+  // Red background for constraint violations
+  rules.push(
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('FALSE')
+      .setBackground('#f4cccc')
+      .setRanges([constraintRange])
+      .build()
+  );
+
+  // Green background for OK constraints
+  rules.push(
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('TRUE')
+      .setBackground('#d9ead3')
+      .setRanges([constraintRange])
+      .build()
+  );
+
+  // Yellow background for over-assignments
+  rules.push(
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextNotEqualTo('')
+      .setBackground('#fff2cc')
+      .setRanges([overAssignRange])
+      .build()
+  );
+
+  summarySheet.setConditionalFormatRules(rules);
+}
+
+/**
+ * Generate assignments for a specific event and level
+ */
+function HSMeet_generateSelectedEventAssignments(eventNum, level) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Get required sheets
+  const swimmersSheet = mustSheet('Swimmers');
+  const eventsSheet = mustSheet('HS Meet Events');
+  const assignmentsSheet = mustSheet('HS Meet Assignments');
+
+  // Load data
+  const swimmers = HSMeet_loadSwimmerData(swimmersSheet);
+  const events = HSMeet_loadEventConfig(eventsSheet);
+
+  // Find the specific event
+  const event = events.find(e => e.eventNum === eventNum);
+  if (!event) {
+    throw new Error(`Event #${eventNum} not found`);
+  }
+
+  // Clear existing assignments for this event/level combination
+  HSMeet_clearEventLevelAssignments(assignmentsSheet, eventNum, level);
+
+  // Generate assignments for this specific event/level
+  const assignments = [];
+  const swimmerPools = {
+    M_V: swimmers.filter(s => s.gender === 'M' && s.level === 'V'),
+    M_JV: swimmers.filter(s => s.gender === 'M' && s.level === 'JV'),
+    F_V: swimmers.filter(s => s.gender === 'F' && s.level === 'V'),
+    F_JV: swimmers.filter(s => s.gender === 'F' && s.level === 'JV'),
+  };
+
+  // Load existing assignments to update swimmer counts
+  HSMeet_updateSwimmerCountsFromExistingAssignments(swimmers, assignmentsSheet);
+
+  const maxAssignments = level === 'V' ? event.varsityMax : event.jvMax;
+  HSMeet_assignEventLevel(
     assignments,
-    swimmer,
     event,
     level,
-    gender,
-    heat,
-    leg
-  ) {
-    // Find existing assignment for this relay team or create new one
-    let assignment = assignments.find(a => 
-      a.eventNum === event.eventNum &&
-      a.level === level &&
-      a.gender === gender &&
-      a.heat === heat
-    );
+    swimmerPools,
+    maxAssignments
+  );
 
-    if (!assignment) {
-      assignment = {
-        eventNum: event.eventNum,
-        eventName: event.eventName,
-        level: level,
-        gender: gender,
-        heat: heat,
-        lane: '',
-        swimmer: '',
-        leg1: '',
-        leg2: '',
-        leg3: '',
-        leg4: '',
-        locked: false,
-        notes: '',
-        isSwimmerViolation: false,
-        isEventOverflow: false,
-      };
-      assignments.push(assignment);
+  // Write new assignments
+  HSMeet_writeAssignmentsToSheet(assignmentsSheet, assignments);
+
+  return `Generated ${assignments.length} assignments for ${event.eventName} (${level})`;
+}
+
+/**
+ * Clear assignments for a specific event and level
+ */
+function HSMeet_clearEventLevelAssignments(assignmentsSheet, eventNum, level) {
+  const lastRow = assignmentsSheet.getLastRow();
+  if (lastRow < 2) return;
+
+  const data = assignmentsSheet
+    .getRange(2, 1, lastRow - 1, assignmentsSheet.getLastColumn())
+    .getValues();
+  const rowsToDelete = [];
+
+  for (let i = data.length - 1; i >= 0; i--) {
+    const rowEventNum = data[i][0];
+    const rowLevel = data[i][2];
+    const isLocked = data[i][11]; // Column L (0-based index 11)
+
+    if (rowEventNum === eventNum && rowLevel === level && !isLocked) {
+      rowsToDelete.push(i + 2); // Convert to 1-based sheet row
     }
-
-    // Assign swimmer to the specific leg
-    assignment[`leg${leg}`] = swimmer.name;
   }
 
-  /**
-   * Write assignments to the assignments sheet
-   */
-function HSMeet_writeAssignmentsToSheet(assignmentsSheet, assignments) {
-    if (assignments.length === 0) return;
-
-    const data = assignments.map(a => [
-      a.eventNum,
-      a.eventName,
-      a.level,
-      a.gender,
-      a.heat,
-      a.lane,
-      a.swimmer,
-      a.leg1,
-      a.leg2,
-      a.leg3,
-      a.leg4,
-      a.locked,
-      a.notes,
-      a.isSwimmerViolation,
-      a.isEventOverflow,
-    ]);
-
-    const startRow = assignmentsSheet.getLastRow() + 1;
-    assignmentsSheet
-      .getRange(startRow, 1, data.length, data[0].length)
-      .setValues(data);
-
-    console.log(`Wrote ${assignments.length} assignments to sheet`);
+  // Delete matching rows from bottom to top
+  for (const rowNum of rowsToDelete) {
+    assignmentsSheet.deleteRow(rowNum);
   }
 
-  /**
-   * Update the summary sheet with swimmer constraint information
-   */
-function HSMeet_updateSummarySheet(summarySheet, swimmers, assignments) {
-    // Clear existing data
-    summarySheet.clear();
+  console.log(
+    `Cleared ${rowsToDelete.length} assignments for Event #${eventNum} (${level})`
+  );
+}
 
-    // Restore headers
-    const headers = [
-      'Swimmer',
-      'Gender',
-      'Grade/Team',
-      '# Individual',
-      '# Relay',
-      'Constraint OK?',
-      'Events List',
-      'Over-Assignments',
-    ];
+/**
+ * Regenerate assignments for a specific event, keeping locked rows
+ */
+function HSMeet_regenerateEventUnlockedOnly(eventNum, level) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    summarySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  // Get required sheets
+  const swimmersSheet = mustSheet('Swimmers');
+  const eventsSheet = mustSheet('HS Meet Events');
+  const assignmentsSheet = mustSheet('HS Meet Assignments');
 
-    // Format headers
-    const headerRange = summarySheet.getRange(1, 1, 1, headers.length);
-    headerRange.setBackground('#1c4587');
-    headerRange.setFontColor('#ffffff');
-    headerRange.setFontWeight('bold');
+  // Load data
+  const swimmers = HSMeet_loadSwimmerData(swimmersSheet);
+  const events = HSMeet_loadEventConfig(eventsSheet);
 
-    if (swimmers.length === 0) return;
-
-    // Prepare summary data
-    const summaryData = swimmers.map(swimmer => {
-      const constraintOK = HSMeet_checkSwimmerConstraints(swimmer);
-      const eventsList = swimmer.events
-        .map(e => `${e.eventName} (${e.level})`)
-        .join('; ');
-      const overAssignments = HSMeet_getOverAssignments(swimmer);
-
-      return [
-        swimmer.name,
-        swimmer.gender,
-        swimmer.grade || swimmer.level,
-        swimmer.individualCount,
-        swimmer.relayCount,
-        constraintOK,
-        eventsList,
-        overAssignments,
-      ];
-    });
-
-    summarySheet
-      .getRange(2, 1, summaryData.length, headers.length)
-      .setValues(summaryData);
-    summarySheet.autoResizeColumns(1, headers.length);
-
-    console.log(`Updated summary sheet for ${swimmers.length} swimmers`);
+  // Find the specific event
+  const event = events.find(e => e.eventNum === eventNum);
+  if (!event) {
+    throw new Error(`Event #${eventNum} not found`);
   }
 
-  /**
-   * Check if a swimmer meets the constraint requirements
-   */
-function HSMeet_checkSwimmerConstraints(swimmer) {
-    const individual = swimmer.individualCount;
-    const relay = swimmer.relayCount;
+  // Clear only unlocked assignments for this event/level
+  const lastRow = assignmentsSheet.getLastRow();
+  let clearedCount = 0;
 
-    // Valid combinations: 2I+2R, 1I+3R, or less
-    if (individual <= 2 && relay <= 2) return true;
-    if (individual <= 1 && relay <= 3) return true;
-
-    return false;
-  }
-
-  /**
-   * Get over-assignment description for a swimmer
-   */
-function HSMeet_getOverAssignments(swimmer) {
-    const individual = swimmer.individualCount;
-    const relay = swimmer.relayCount;
-
-    if (HSMeet_checkSwimmerConstraints(swimmer)) return '';
-
-    const violations = [];
-    if (individual > 2) violations.push(`${individual}I (max 2)`);
-    if (relay > 3) violations.push(`${relay}R (max 3)`);
-    if (individual > 1 && relay > 2) violations.push('Exceeds 1I+3R or 2I+2R');
-
-    return violations.join(', ');
-  }
-
-  /**
-   * Add conditional formatting for constraint violations
-   */
-function HSMeet_addConstraintFormatting(assignmentsSheet, summarySheet) {
-    // Add conditional formatting to summary sheet for constraint violations
-    const lastRow = summarySheet.getLastRow();
-    if (lastRow < 2) return;
-
-    const constraintRange = summarySheet.getRange(2, 6, lastRow - 1, 1); // Constraint OK column
-    const overAssignRange = summarySheet.getRange(2, 8, lastRow - 1, 1); // Over-Assignments column
-
-    const rules = [];
-
-    // Red background for constraint violations
-    rules.push(
-      SpreadsheetApp.newConditionalFormatRule()
-        .whenTextEqualTo('FALSE')
-        .setBackground('#f4cccc')
-        .setRanges([constraintRange])
-        .build()
-    );
-
-    // Green background for OK constraints
-    rules.push(
-      SpreadsheetApp.newConditionalFormatRule()
-        .whenTextEqualTo('TRUE')
-        .setBackground('#d9ead3')
-        .setRanges([constraintRange])
-        .build()
-    );
-
-    // Yellow background for over-assignments
-    rules.push(
-      SpreadsheetApp.newConditionalFormatRule()
-        .whenTextNotEqualTo('')
-        .setBackground('#fff2cc')
-        .setRanges([overAssignRange])
-        .build()
-    );
-
-    summarySheet.setConditionalFormatRules(rules);
-  }
-
-  /**
-   * Generate assignments for a specific event and level
-   */
-function HSMeet_generateSelectedEventAssignments(eventNum, level) {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    // Get required sheets
-    const swimmersSheet = mustSheet('Swimmers');
-    const eventsSheet = mustSheet('HS Meet Events');
-    const assignmentsSheet = mustSheet('HS Meet Assignments');
-
-    // Load data
-    const swimmers = HSMeet_loadSwimmerData(swimmersSheet);
-    const events = HSMeet_loadEventConfig(eventsSheet);
-
-    // Find the specific event
-    const event = events.find(e => e.eventNum === eventNum);
-    if (!event) {
-      throw new Error(`Event #${eventNum} not found`);
-    }
-
-    // Clear existing assignments for this event/level combination
-    HSMeet_clearEventLevelAssignments(assignmentsSheet, eventNum, level);
-
-    // Generate assignments for this specific event/level
-    const assignments = [];
-    const swimmerPools = {
-      M_V: swimmers.filter(s => s.gender === 'M' && s.level === 'V'),
-      M_JV: swimmers.filter(s => s.gender === 'M' && s.level === 'JV'),
-      F_V: swimmers.filter(s => s.gender === 'F' && s.level === 'V'),
-      F_JV: swimmers.filter(s => s.gender === 'F' && s.level === 'JV'),
-    };
-
-    // Load existing assignments to update swimmer counts
-    HSMeet_updateSwimmerCountsFromExistingAssignments(
-      swimmers,
-      assignmentsSheet
-    );
-
-    const maxAssignments = level === 'V' ? event.varsityMax : event.jvMax;
-    HSMeet_assignEventLevel(
-      assignments,
-      event,
-      level,
-      swimmerPools,
-      maxAssignments
-    );
-
-    // Write new assignments
-    HSMeet_writeAssignmentsToSheet(assignmentsSheet, assignments);
-
-    return `Generated ${assignments.length} assignments for ${event.eventName} (${level})`;
-  }
-
-  /**
-   * Clear assignments for a specific event and level
-   */
-function HSMeet_clearEventLevelAssignments(
-    assignmentsSheet,
-    eventNum,
-    level
-  ) {
-    const lastRow = assignmentsSheet.getLastRow();
-    if (lastRow < 2) return;
-
+  if (lastRow >= 2) {
     const data = assignmentsSheet
       .getRange(2, 1, lastRow - 1, assignmentsSheet.getLastColumn())
       .getValues();
@@ -9906,179 +10072,279 @@ function HSMeet_clearEventLevelAssignments(
       }
     }
 
-    // Delete matching rows from bottom to top
+    // Delete unlocked rows from bottom to top
     for (const rowNum of rowsToDelete) {
       assignmentsSheet.deleteRow(rowNum);
+      clearedCount++;
     }
-
-    console.log(
-      `Cleared ${rowsToDelete.length} assignments for Event #${eventNum} (${level})`
-    );
   }
 
-  /**
-   * Regenerate assignments for a specific event, keeping locked rows
-   */
-function HSMeet_regenerateEventUnlockedOnly(eventNum, level) {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // Regenerate assignments for unlocked positions
+  const assignments = [];
+  const swimmerPools = {
+    M_V: swimmers.filter(s => s.gender === 'M' && s.level === 'V'),
+    M_JV: swimmers.filter(s => s.gender === 'M' && s.level === 'JV'),
+    F_V: swimmers.filter(s => s.gender === 'F' && s.level === 'V'),
+    F_JV: swimmers.filter(s => s.gender === 'F' && s.level === 'JV'),
+  };
 
-    // Get required sheets
-    const swimmersSheet = mustSheet('Swimmers');
-    const eventsSheet = mustSheet('HS Meet Events');
-    const assignmentsSheet = mustSheet('HS Meet Assignments');
+  // Load existing assignments to update swimmer counts
+  HSMeet_updateSwimmerCountsFromExistingAssignments(swimmers, assignmentsSheet);
 
-    // Load data
-    const swimmers = HSMeet_loadSwimmerData(swimmersSheet);
-    const events = HSMeet_loadEventConfig(eventsSheet);
+  const maxAssignments = level === 'V' ? event.varsityMax : event.jvMax;
+  HSMeet_assignEventLevel(
+    assignments,
+    event,
+    level,
+    swimmerPools,
+    maxAssignments
+  );
 
-    // Find the specific event
-    const event = events.find(e => e.eventNum === eventNum);
-    if (!event) {
-      throw new Error(`Event #${eventNum} not found`);
-    }
+  // Write new assignments
+  HSMeet_writeAssignmentsToSheet(assignmentsSheet, assignments);
 
-    // Clear only unlocked assignments for this event/level
-    const lastRow = assignmentsSheet.getLastRow();
-    let clearedCount = 0;
+  return `Cleared ${clearedCount} unlocked assignments and generated ${assignments.length} new assignments for ${event.eventName} (${level})`;
+}
 
-    if (lastRow >= 2) {
-      const data = assignmentsSheet
-        .getRange(2, 1, lastRow - 1, assignmentsSheet.getLastColumn())
-        .getValues();
-      const rowsToDelete = [];
-
-      for (let i = data.length - 1; i >= 0; i--) {
-        const rowEventNum = data[i][0];
-        const rowLevel = data[i][2];
-        const isLocked = data[i][11]; // Column L (0-based index 11)
-
-        if (rowEventNum === eventNum && rowLevel === level && !isLocked) {
-          rowsToDelete.push(i + 2); // Convert to 1-based sheet row
-        }
-      }
-
-      // Delete unlocked rows from bottom to top
-      for (const rowNum of rowsToDelete) {
-        assignmentsSheet.deleteRow(rowNum);
-        clearedCount++;
-      }
-    }
-
-    // Regenerate assignments for unlocked positions
-    const assignments = [];
-    const swimmerPools = {
-      M_V: swimmers.filter(s => s.gender === 'M' && s.level === 'V'),
-      M_JV: swimmers.filter(s => s.gender === 'M' && s.level === 'JV'),
-      F_V: swimmers.filter(s => s.gender === 'F' && s.level === 'V'),
-      F_JV: swimmers.filter(s => s.gender === 'F' && s.level === 'JV'),
-    };
-
-    // Load existing assignments to update swimmer counts
-    HSMeet_updateSwimmerCountsFromExistingAssignments(
-      swimmers,
-      assignmentsSheet
-    );
-
-    const maxAssignments = level === 'V' ? event.varsityMax : event.jvMax;
-    HSMeet_assignEventLevel(
-      assignments,
-      event,
-      level,
-      swimmerPools,
-      maxAssignments
-    );
-
-    // Write new assignments
-    HSMeet_writeAssignmentsToSheet(assignmentsSheet, assignments);
-
-    return `Cleared ${clearedCount} unlocked assignments and generated ${assignments.length} new assignments for ${event.eventName} (${level})`;
-  }
-
-  /**
-   * Update swimmer counts based on existing assignments in the sheet
-   */
+/**
+ * Update swimmer counts based on existing assignments in the sheet
+ */
 function HSMeet_updateSwimmerCountsFromExistingAssignments(
-    swimmers,
-    assignmentsSheet
-  ) {
-    const lastRow = assignmentsSheet.getLastRow();
-    if (lastRow < 2) return;
+  swimmers,
+  assignmentsSheet
+) {
+  const lastRow = assignmentsSheet.getLastRow();
+  if (lastRow < 2) return;
 
-    const data = assignmentsSheet.getRange(2, 1, lastRow - 1, 15).getValues();
+  const data = assignmentsSheet.getRange(2, 1, lastRow - 1, 15).getValues();
 
-    // Reset counts
-    swimmers.forEach(s => {
-      s.individualCount = 0;
-      s.relayCount = 0;
-      s.events = [];
-    });
+  // Reset counts
+  swimmers.forEach(s => {
+    s.individualCount = 0;
+    s.relayCount = 0;
+    s.events = [];
+  });
 
-    // Count existing assignments
-    for (const row of data) {
+  // Count existing assignments
+  for (const row of data) {
+    const eventNum = row[0];
+    const eventName = row[1];
+    const level = row[2];
+    const swimmer = row[6]; // Individual swimmer
+    const leg1 = row[7]; // Relay leg 1
+    const leg2 = row[8]; // Relay leg 2
+    const leg3 = row[9]; // Relay leg 3
+    const leg4 = row[10]; // Relay leg 4
+
+    // Process individual assignments
+    if (swimmer) {
+      const s = swimmers.find(sw => sw.name === swimmer);
+      if (s) {
+        s.individualCount++;
+        s.events.push({
+          eventNum: eventNum,
+          eventName: eventName,
+          level: level,
+          type: 'Individual',
+        });
+      }
+    }
+
+    // Process relay assignments
+    const relaySwimmers = [leg1, leg2, leg3, leg4].filter(Boolean);
+    for (const relaySwimmer of relaySwimmers) {
+      const s = swimmers.find(sw => sw.name === relaySwimmer);
+      if (s) {
+        s.relayCount++;
+        s.events.push({
+          eventNum: eventNum,
+          eventName: eventName,
+          level: level,
+          type: 'Relay',
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Create a team entry sheet based on assignments
+ */
+function HSMeet_createTeamEntrySheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Get assignments
+  const assignmentsSheet = ss.getSheetByName('HS Meet Assignments');
+  if (!assignmentsSheet) {
+    throw new Error(
+      'HS Meet Assignments sheet not found. Please setup events first.'
+    );
+  }
+
+  // Create or clear team entry sheet
+  const sheetName = 'My Team Entry';
+  let entrySheet = ss.getSheetByName(sheetName);
+  if (!entrySheet) {
+    entrySheet = ss.insertSheet(sheetName);
+  } else {
+    entrySheet.clear();
+  }
+
+  // Set up headers for dual meet entry format
+  const headers = [
+    'Event',
+    'Name 1',
+    'Grade 1',
+    'Time 1',
+    'Name 2',
+    'Grade 2',
+    'Time 2',
+    'Name 3',
+    'Grade 3',
+    'Time 3',
+    'Relay Leg 1',
+    'Relay Leg 2',
+    'Relay Leg 3',
+    'Relay Leg 4',
+  ];
+
+  entrySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+
+  // Format headers
+  const headerRange = entrySheet.getRange(1, 1, 1, headers.length);
+  headerRange.setBackground('#1c4587');
+  headerRange.setFontColor('#ffffff');
+  headerRange.setFontWeight('bold');
+
+  // Get assignment data and organize by event
+  const lastRow = assignmentsSheet.getLastRow();
+  if (lastRow >= 2) {
+    const assignmentData = assignmentsSheet
+      .getRange(2, 1, lastRow - 1, 15)
+      .getValues();
+
+    // Group assignments by event number and level
+    const eventGroups = {};
+    for (const row of assignmentData) {
       const eventNum = row[0];
       const eventName = row[1];
       const level = row[2];
-      const swimmer = row[6]; // Individual swimmer
-      const leg1 = row[7]; // Relay leg 1
-      const leg2 = row[8]; // Relay leg 2
-      const leg3 = row[9]; // Relay leg 3
-      const leg4 = row[10]; // Relay leg 4
+      const key = `${eventNum}_${level}`;
 
-      // Process individual assignments
-      if (swimmer) {
-        const s = swimmers.find(sw => sw.name === swimmer);
-        if (s) {
-          s.individualCount++;
-          s.events.push({
-            eventNum: eventNum,
-            eventName: eventName,
-            level: level,
-            type: 'Individual',
-          });
-        }
+      if (!eventGroups[key]) {
+        eventGroups[key] = {
+          eventNum: eventNum,
+          eventName: eventName,
+          level: level,
+          assignments: [],
+        };
       }
 
-      // Process relay assignments
-      const relaySwimmers = [leg1, leg2, leg3, leg4].filter(Boolean);
-      for (const relaySwimmer of relaySwimmers) {
-        const s = swimmers.find(sw => sw.name === relaySwimmer);
-        if (s) {
-          s.relayCount++;
-          s.events.push({
-            eventNum: eventNum,
-            eventName: eventName,
-            level: level,
-            type: 'Relay',
-          });
+      eventGroups[key].assignments.push(row);
+    }
+
+    // Write entry data
+    const entryData = [];
+    const sortedKeys = Object.keys(eventGroups).sort((a, b) => {
+      const [aEvent, aLevel] = a.split('_');
+      const [bEvent, bLevel] = b.split('_');
+      if (aEvent !== bEvent) return parseInt(aEvent) - parseInt(bEvent);
+      return aLevel.localeCompare(bLevel); // V before JV
+    });
+
+    for (const key of sortedKeys) {
+      const group = eventGroups[key];
+      const eventDisplay = `${group.eventName} (${group.level})`;
+
+      // Separate individual and relay assignments
+      const individuals = group.assignments.filter(a => a[6]); // Has swimmer in individual column
+      const relays = group.assignments.filter(a => a[7]); // Has swimmer in relay leg 1
+
+      if (individuals.length > 0) {
+        const row = [eventDisplay];
+
+        // Add up to 3 individual swimmers
+        for (let i = 0; i < 3; i++) {
+          if (i < individuals.length) {
+            row.push(individuals[i][6]); // Name
+            row.push(''); // Grade (to be filled in)
+            row.push(''); // Time (to be filled in)
+          } else {
+            row.push('', '', ''); // Empty name, grade, time
+          }
         }
+
+        // Add empty relay columns
+        row.push('', '', '', '');
+
+        entryData.push(row);
       }
+
+      if (relays.length > 0) {
+        const row = [eventDisplay];
+
+        // Add empty individual columns
+        row.push('', '', '', '', '', '', '', '', '');
+
+        // Add relay swimmers
+        if (relays[0]) {
+          row.push(relays[0][7] || ''); // Leg 1
+          row.push(relays[0][8] || ''); // Leg 2
+          row.push(relays[0][9] || ''); // Leg 3
+          row.push(relays[0][10] || ''); // Leg 4
+        } else {
+          row.push('', '', '', '');
+        }
+
+        entryData.push(row);
+      }
+    }
+
+    if (entryData.length > 0) {
+      entrySheet
+        .getRange(2, 1, entryData.length, headers.length)
+        .setValues(entryData);
     }
   }
 
-  /**
-   * Create a team entry sheet based on assignments
-   */
-function HSMeet_createTeamEntrySheet() {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // Auto-resize columns
+  entrySheet.autoResizeColumns(1, headers.length);
 
-    // Get assignments
-    const assignmentsSheet = ss.getSheetByName('HS Meet Assignments');
-    if (!assignmentsSheet) {
-      throw new Error(
-        'HS Meet Assignments sheet not found. Please setup events first.'
-      );
-    }
+  return `Created team entry sheet with assignments from HS Meet Assignments sheet`;
+}
 
-    // Create or clear team entry sheet
-    const sheetName = 'My Team Entry';
+/**
+ * Create blank entry sheets for opponent schools
+ */
+function HSMeet_createOpponentEntrySheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Get events configuration
+  const eventsSheet = ss.getSheetByName('HS Meet Events');
+  if (!eventsSheet) {
+    throw new Error(
+      'HS Meet Events sheet not found. Please setup events first.'
+    );
+  }
+
+  const events = HSMeet_loadEventConfig(eventsSheet);
+
+  // Create entry sheets for typical opponents
+  const opponents = ['School A', 'School B'];
+  let sheetsCreated = 0;
+
+  for (const school of opponents) {
+    const sheetName = `${school} Entry`;
     let entrySheet = ss.getSheetByName(sheetName);
+
     if (!entrySheet) {
       entrySheet = ss.insertSheet(sheetName);
+      sheetsCreated++;
     } else {
       entrySheet.clear();
     }
 
-    // Set up headers for dual meet entry format
+    // Set up headers
     const headers = [
       'Event',
       'Name 1',
@@ -10104,168 +10370,34 @@ function HSMeet_createTeamEntrySheet() {
     headerRange.setFontColor('#ffffff');
     headerRange.setFontWeight('bold');
 
-    // Get assignment data and organize by event
-    const lastRow = assignmentsSheet.getLastRow();
-    if (lastRow >= 2) {
-      const assignmentData = assignmentsSheet
-        .getRange(2, 1, lastRow - 1, 15)
-        .getValues();
+    // Add event rows for both Varsity and JV levels
+    const eventRows = [];
+    const sortedEvents = events.sort((a, b) => a.order - b.order);
 
-      // Group assignments by event number and level
-      const eventGroups = {};
-      for (const row of assignmentData) {
-        const eventNum = row[0];
-        const eventName = row[1];
-        const level = row[2];
-        const key = `${eventNum}_${level}`;
+    for (const event of sortedEvents) {
+      // Add Varsity event
+      eventRows.push([
+        `${event.eventName} (V)`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+      ]);
 
-        if (!eventGroups[key]) {
-          eventGroups[key] = {
-            eventNum: eventNum,
-            eventName: eventName,
-            level: level,
-            assignments: [],
-          };
-        }
-
-        eventGroups[key].assignments.push(row);
-      }
-
-      // Write entry data
-      const entryData = [];
-      const sortedKeys = Object.keys(eventGroups).sort((a, b) => {
-        const [aEvent, aLevel] = a.split('_');
-        const [bEvent, bLevel] = b.split('_');
-        if (aEvent !== bEvent) return parseInt(aEvent) - parseInt(bEvent);
-        return aLevel.localeCompare(bLevel); // V before JV
-      });
-
-      for (const key of sortedKeys) {
-        const group = eventGroups[key];
-        const eventDisplay = `${group.eventName} (${group.level})`;
-
-        // Separate individual and relay assignments
-        const individuals = group.assignments.filter(a => a[6]); // Has swimmer in individual column
-        const relays = group.assignments.filter(a => a[7]); // Has swimmer in relay leg 1
-
-        if (individuals.length > 0) {
-          const row = [eventDisplay];
-
-          // Add up to 3 individual swimmers
-          for (let i = 0; i < 3; i++) {
-            if (i < individuals.length) {
-              row.push(individuals[i][6]); // Name
-              row.push(''); // Grade (to be filled in)
-              row.push(''); // Time (to be filled in)
-            } else {
-              row.push('', '', ''); // Empty name, grade, time
-            }
-          }
-
-          // Add empty relay columns
-          row.push('', '', '', '');
-
-          entryData.push(row);
-        }
-
-        if (relays.length > 0) {
-          const row = [eventDisplay];
-
-          // Add empty individual columns
-          row.push('', '', '', '', '', '', '', '', '');
-
-          // Add relay swimmers
-          if (relays[0]) {
-            row.push(relays[0][7] || ''); // Leg 1
-            row.push(relays[0][8] || ''); // Leg 2
-            row.push(relays[0][9] || ''); // Leg 3
-            row.push(relays[0][10] || ''); // Leg 4
-          } else {
-            row.push('', '', '', '');
-          }
-
-          entryData.push(row);
-        }
-      }
-
-      if (entryData.length > 0) {
-        entrySheet
-          .getRange(2, 1, entryData.length, headers.length)
-          .setValues(entryData);
-      }
-    }
-
-    // Auto-resize columns
-    entrySheet.autoResizeColumns(1, headers.length);
-
-    return `Created team entry sheet with assignments from HS Meet Assignments sheet`;
-  }
-
-  /**
-   * Create blank entry sheets for opponent schools
-   */
-function HSMeet_createOpponentEntrySheets() {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    // Get events configuration
-    const eventsSheet = ss.getSheetByName('HS Meet Events');
-    if (!eventsSheet) {
-      throw new Error(
-        'HS Meet Events sheet not found. Please setup events first.'
-      );
-    }
-
-    const events = HSMeet_loadEventConfig(eventsSheet);
-
-    // Create entry sheets for typical opponents
-    const opponents = ['School A', 'School B'];
-    let sheetsCreated = 0;
-
-    for (const school of opponents) {
-      const sheetName = `${school} Entry`;
-      let entrySheet = ss.getSheetByName(sheetName);
-
-      if (!entrySheet) {
-        entrySheet = ss.insertSheet(sheetName);
-        sheetsCreated++;
-      } else {
-        entrySheet.clear();
-      }
-
-      // Set up headers
-      const headers = [
-        'Event',
-        'Name 1',
-        'Grade 1',
-        'Time 1',
-        'Name 2',
-        'Grade 2',
-        'Time 2',
-        'Name 3',
-        'Grade 3',
-        'Time 3',
-        'Relay Leg 1',
-        'Relay Leg 2',
-        'Relay Leg 3',
-        'Relay Leg 4',
-      ];
-
-      entrySheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-
-      // Format headers
-      const headerRange = entrySheet.getRange(1, 1, 1, headers.length);
-      headerRange.setBackground('#1c4587');
-      headerRange.setFontColor('#ffffff');
-      headerRange.setFontWeight('bold');
-
-      // Add event rows for both Varsity and JV levels
-      const eventRows = [];
-      const sortedEvents = events.sort((a, b) => a.order - b.order);
-
-      for (const event of sortedEvents) {
-        // Add Varsity event
+      // Add JV event if it exists
+      if (event.hasJV) {
+        const jvName = event.jvVariantName || event.eventName;
         eventRows.push([
-          `${event.eventName} (V)`,
+          `${jvName} (JV)`,
           '',
           '',
           '',
@@ -10280,82 +10412,61 @@ function HSMeet_createOpponentEntrySheets() {
           '',
           '',
         ]);
-
-        // Add JV event if it exists
-        if (event.hasJV) {
-          const jvName = event.jvVariantName || event.eventName;
-          eventRows.push([
-            `${jvName} (JV)`,
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-            '',
-          ]);
-        }
       }
-
-      if (eventRows.length > 0) {
-        entrySheet
-          .getRange(2, 1, eventRows.length, headers.length)
-          .setValues(eventRows);
-      }
-
-      // Auto-resize columns
-      entrySheet.autoResizeColumns(1, headers.length);
     }
 
-    return `Created ${sheetsCreated} new opponent entry sheets (${opponents.join(', ')})`;
+    if (eventRows.length > 0) {
+      entrySheet
+        .getRange(2, 1, eventRows.length, headers.length)
+        .setValues(eventRows);
+    }
+
+    // Auto-resize columns
+    entrySheet.autoResizeColumns(1, headers.length);
   }
 
-  /**
-   * Calculate assignment statistics
-   */
+  return `Created ${sheetsCreated} new opponent entry sheets (${opponents.join(', ')})`;
+}
+
+/**
+ * Calculate assignment statistics
+ */
 function HSMeet_calculateAssignmentStats(assignments) {
-    const totalAssignments = assignments.length;
-    const eventsWithAssignments = new Set(assignments.map(a => a.eventNum))
-      .size;
+  const totalAssignments = assignments.length;
+  const eventsWithAssignments = new Set(assignments.map(a => a.eventNum)).size;
 
-    // Count violations by checking if any swimmer has constraint issues
-    const swimmerCounts = {};
-    assignments.forEach(a => {
-      const swimmer = a.swimmer || a.leg1; // Get swimmer name
-      if (!swimmer) return;
+  // Count violations by checking if any swimmer has constraint issues
+  const swimmerCounts = {};
+  assignments.forEach(a => {
+    const swimmer = a.swimmer || a.leg1; // Get swimmer name
+    if (!swimmer) return;
 
-      if (!swimmerCounts[swimmer]) {
-        swimmerCounts[swimmer] = { individual: 0, relay: 0 };
-      }
+    if (!swimmerCounts[swimmer]) {
+      swimmerCounts[swimmer] = { individual: 0, relay: 0 };
+    }
 
-      if (a.leg1) {
-        swimmerCounts[swimmer].relay++;
-      } else {
-        swimmerCounts[swimmer].individual++;
-      }
-    });
+    if (a.leg1) {
+      swimmerCounts[swimmer].relay++;
+    } else {
+      swimmerCounts[swimmer].individual++;
+    }
+  });
 
-    let violations = 0;
-    Object.values(swimmerCounts).forEach(counts => {
-      if (
-        !HSMeet_checkSwimmerConstraints({
-          individualCount: counts.individual,
-          relayCount: counts.relay,
-        })
-      ) {
-        violations++;
-      }
-    });
+  let violations = 0;
+  Object.values(swimmerCounts).forEach(counts => {
+    if (
+      !HSMeet_checkSwimmerConstraints({
+        individualCount: counts.individual,
+        relayCount: counts.relay,
+      })
+    ) {
+      violations++;
+    }
+  });
 
-    return {
-      totalAssignments,
-      eventsWithAssignments,
-      violations,
-    };
-  }
+  return {
+    totalAssignments,
+    eventsWithAssignments,
+    violations,
+  };
+}

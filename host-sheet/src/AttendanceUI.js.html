@@ -69,34 +69,42 @@
         absentBtn.textContent = '✗';
         absentBtn.title = 'Absent';
 
-        // Set initial state
+        const tardyBtn = document.createElement('button');
+        tardyBtn.className = 'status-btn tardy';
+        tardyBtn.textContent = 'T';
+        tardyBtn.title = 'Tardy';
+
         function updateButtonStates() {
-          presentBtn.classList.toggle('active', !!r.present && !r.excused);
-          excusedBtn.classList.toggle('active', !!r.excused);
-          absentBtn.classList.toggle('active', !r.present && !r.excused);
+          presentBtn.classList.toggle('active', r.status === 'Present');
+          excusedBtn.classList.toggle('active', r.status === 'Excused');
+          absentBtn.classList.toggle('active', r.status === 'Absent');
+          tardyBtn.classList.toggle('active', r.status === 'Tardy');
         }
 
         presentBtn.addEventListener('click', () => {
-          r.present = true;
-          r.excused = false;
+          r.status = 'Present';
           updateButtonStates();
         });
 
         excusedBtn.addEventListener('click', () => {
-          r.present = false;
-          r.excused = true;
+          r.status = 'Excused';
           updateButtonStates();
         });
 
         absentBtn.addEventListener('click', () => {
-          r.present = false;
-          r.excused = false;
+          r.status = 'Absent';
+          updateButtonStates();
+        });
+
+        tardyBtn.addEventListener('click', () => {
+          r.status = 'Tardy';
           updateButtonStates();
         });
 
         attendanceDiv.appendChild(presentBtn);
         attendanceDiv.appendChild(excusedBtn);
         attendanceDiv.appendChild(absentBtn);
+        attendanceDiv.appendChild(tardyBtn);
 
         updateButtonStates();
 
@@ -112,11 +120,11 @@
     function save() {
       // Minimal payload
       const payload = state.roster.map(r => ({
+        id: r.id,
         name: r.name,
         level: r.level,
         gender: r.gender,
-        present: !!r.present,
-        excused: !!r.excused,
+        status: r.status,
       }));
 
       google.script.run

@@ -4,25 +4,36 @@ const SHEET_NAMES_ATTENDANCE = {
 };
 
 const ROSTER_HEADERS = {
+  id: 'Swimmer ID',
   name: 'Name',
   gradYear: 'Grad Year',
   gender: 'Gender',
   level: 'Level',
+  active: 'Active',
   notes: 'Notes',
 };
 
 const ATTEND_HEADERS = {
   date: 'Date',
-  name: 'Name',
-  present: 'Present',
-  excused: 'Excused',
-  level: 'Level',
-  gender: 'Gender',
+  id: 'Swimmer ID',
+  status: 'Status',
+  name: 'Name Snapshot',
+  level: 'Level Snapshot',
+  gender: 'Gender Snapshot',
   ts: 'Timestamp',
 };
 
+const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Excused', 'Tardy'];
+
+const ATTENDANCE_SPREADSHEET_ID =
+  '1R6G07gN2gFJ7whc7s7eLIzeRKDU0uZIxZi3KhZD7huY';
+
+function getAttendanceSpreadsheet_() {
+  return SpreadsheetApp.openById(ATTENDANCE_SPREADSHEET_ID);
+}
+
 function getRosterSorted() {
-  const ss = SpreadsheetApp.getActive();
+  const ss = getAttendanceSpreadsheet_();
   const sh = ss.getSheetByName(SHEET_NAMES_ATTENDANCE.roster);
   if (!sh) throw new Error('Missing Swimmers sheet');
 
@@ -32,13 +43,15 @@ function getRosterSorted() {
 
   const rows = values
     .map(r => ({
+      id: val(r, idx, ROSTER_HEADERS.id),
       name: val(r, idx, ROSTER_HEADERS.name),
       gradYear: val(r, idx, ROSTER_HEADERS.gradYear),
       gender: val(r, idx, ROSTER_HEADERS.gender),
       level: val(r, idx, ROSTER_HEADERS.level),
+      active: val(r, idx, ROSTER_HEADERS.active),
       notes: val(r, idx, ROSTER_HEADERS.notes),
     }))
-    .filter(x => x.name && x.name.trim() !== ''); // Only include rows with names
+    .filter(x => x.id && x.name && x.name.trim() !== '');
 
   // Normalize gender and level values
   rows.forEach(r => {
@@ -60,18 +73,22 @@ function getRosterSorted() {
       r.level = 'Varsity';
     } else if (levelStr === 'JV') {
       r.level = 'JV';
+    } else {
+      r.level = 'Unknown';
     }
   });
 
   // Filter out any with invalid gender/level after normalization
   const validRows = rows.filter(
     x =>
+      x.id &&
       (x.gender === 'M' || x.gender === 'F') &&
-      (x.level === 'Varsity' || x.level === 'JV')
+      (x.level === 'Varsity' || x.level === 'JV' || x.level === 'Unknown') &&
+      (idx[ROSTER_HEADERS.active] === undefined || toBool(x.active))
   );
 
   // Sorting: Varsity → JV; M → F; Name asc
-  const levelOrder = { Varsity: 0, JV: 1 };
+  const levelOrder = { Varsity: 0, JV: 1, Unknown: 2 };
   const genderOrder = { M: 0, F: 1 };
 
   validRows.sort((a, b) => {
@@ -86,110 +103,93 @@ function getRosterSorted() {
 }
 
 function getAttendanceForDate(yyyy_mm_dd) {
-  const ss = SpreadsheetApp.getActive();
-  const sh = ss.getSheetByName(SHEET_NAMES_ATTENDANCE.attendance);
-  ensureAttendanceHeader(sh);
+  const ss = getAttendanceSpreadsheet_();
+  const sh = ensureAttendanceHeader(
+    ss.getSheetByName(SHEET_NAMES_ATTENDANCE.attendance)
+  );
 
   const data = sh.getDataRange().getValues();
   const header = data.shift();
   const idx = indexMap(header);
 
-  const attendanceByName = new Map();
+  const attendanceById = new Map();
   data.forEach(r => {
     const d = toDateString(val(r, idx, ATTEND_HEADERS.date));
     if (d !== yyyy_mm_dd) return;
-    const name = String(val(r, idx, ATTEND_HEADERS.name) ?? '').trim();
-    if (!name) return;
-    const present = toBool(val(r, idx, ATTEND_HEADERS.present));
-    const excused = toBool(val(r, idx, ATTEND_HEADERS.excused));
-    attendanceByName.set(name, { present, excused });
+    const id = String(val(r, idx, ATTEND_HEADERS.id) ?? '').trim();
+    if (!id) return;
+    attendanceById.set(
+      id,
+      normalizeAttendanceStatus_(val(r, idx, ATTEND_HEADERS.status))
+    );
   });
 
-  return Object.fromEntries(attendanceByName); // { [name]: {present: true/false, excused: true/false} }
+  return Object.fromEntries(attendanceById);
 }
 
 function upsertAttendance(
   yyyy_mm_dd,
-  attendanceArray /* [{name, present, excused, level, gender}] */
+  attendanceArray /* [{id, name, status, level, gender}] */
 ) {
-  const ss = SpreadsheetApp.getActive();
-  const sh = ss.getSheetByName(SHEET_NAMES_ATTENDANCE.attendance);
-  ensureAttendanceHeader(sh);
+  const ss = getAttendanceSpreadsheet_();
+  const sh = ensureAttendanceHeader(
+    ss.getSheetByName(SHEET_NAMES_ATTENDANCE.attendance)
+  );
 
   const range = sh.getDataRange();
   const values = range.getValues();
   const header = values.shift();
   const idx = indexMap(header);
 
-  // Build index of row by (date,name)
-  const keyOf = (d, name) => `${d}::${name}`;
+  // One row per date and immutable swimmer ID.
+  const keyOf = (d, id) => `${d}::${id}`;
   const rowIndexByKey = new Map();
   for (let i = 0; i < values.length; i++) {
     const r = values[i];
     const d = toDateString(val(r, idx, ATTEND_HEADERS.date));
-    const name = String(val(r, idx, ATTEND_HEADERS.name) ?? '').trim();
-    if (d && name) rowIndexByKey.set(keyOf(d, name), i + 2); // +2 offset for header+1-based
+    const id = String(val(r, idx, ATTEND_HEADERS.id) ?? '').trim();
+    if (d && id) rowIndexByKey.set(keyOf(d, id), i + 2);
   }
 
   const nowIso = new Date().toISOString();
-  const writes = [];
+  const appendRows = [];
 
   attendanceArray.forEach(it => {
-    const k = keyOf(yyyy_mm_dd, String(it.name));
+    const id = String(it.id || '').trim();
+    if (!id) return;
+    const k = keyOf(yyyy_mm_dd, id);
     const row = rowIndexByKey.get(k);
+    const status = normalizeAttendanceStatus_(it.status);
     if (row) {
-      // Update in place
-      writes.push({
-        range: sh.getRange(row, idx[ATTEND_HEADERS.present] + 1, 1, 1),
-        values: [[!!it.present]],
-      });
-      writes.push({
-        range: sh.getRange(row, idx[ATTEND_HEADERS.excused] + 1, 1, 1),
-        values: [[!!it.excused]],
-      });
-      writes.push({
-        range: sh.getRange(row, idx[ATTEND_HEADERS.ts] + 1, 1, 1),
-        values: [[nowIso]],
-      });
-      // Opportunistic denorm refresh if columns exist
-      if (idx[ATTEND_HEADERS.level] !== undefined) {
-        writes.push({
-          range: sh.getRange(row, idx[ATTEND_HEADERS.level] + 1, 1, 1),
-          values: [[it.level ?? '']],
-        });
-      }
-      if (idx[ATTEND_HEADERS.gender] !== undefined) {
-        writes.push({
-          range: sh.getRange(row, idx[ATTEND_HEADERS.gender] + 1, 1, 1),
-          values: [[it.gender ?? '']],
-        });
-      }
+      const existingRow = values[row - 2];
+      existingRow[idx[ATTEND_HEADERS.status]] = status;
+      existingRow[idx[ATTEND_HEADERS.name]] = it.name ?? '';
+      existingRow[idx[ATTEND_HEADERS.level]] = it.level ?? '';
+      existingRow[idx[ATTEND_HEADERS.gender]] = it.gender ?? '';
+      existingRow[idx[ATTEND_HEADERS.ts]] = nowIso;
     } else {
-      // Append
-      const rowVals = [];
+      const rowVals = Array(header.length).fill('');
       rowVals[idx[ATTEND_HEADERS.date]] = yyyy_mm_dd;
-      rowVals[idx[ATTEND_HEADERS.name]] = String(it.name);
-      rowVals[idx[ATTEND_HEADERS.present]] = !!it.present;
-      rowVals[idx[ATTEND_HEADERS.excused]] = !!it.excused;
-      if (idx[ATTEND_HEADERS.level] !== undefined)
-        rowVals[idx[ATTEND_HEADERS.level]] = it.level ?? '';
-      if (idx[ATTEND_HEADERS.gender] !== undefined)
-        rowVals[idx[ATTEND_HEADERS.gender]] = it.gender ?? '';
-      if (idx[ATTEND_HEADERS.ts] !== undefined)
-        rowVals[idx[ATTEND_HEADERS.ts]] = nowIso;
-
-      // Fill sparse to full row length
-      for (let i = 0; i < header.length; i++)
-        if (rowVals[i] === undefined) rowVals[i] = '';
-      sh.appendRow(rowVals);
+      rowVals[idx[ATTEND_HEADERS.id]] = id;
+      rowVals[idx[ATTEND_HEADERS.status]] = status;
+      rowVals[idx[ATTEND_HEADERS.name]] = it.name ?? '';
+      rowVals[idx[ATTEND_HEADERS.level]] = it.level ?? '';
+      rowVals[idx[ATTEND_HEADERS.gender]] = it.gender ?? '';
+      rowVals[idx[ATTEND_HEADERS.ts]] = nowIso;
+      appendRows.push(rowVals);
     }
   });
 
-  // Batch setRange calls
-  const batchSets = writes.reduce((acc, w) => {
-    w.range.setValues(w.values);
-    return acc;
-  }, 0);
+  if (values.length)
+    sh.getRange(2, 1, values.length, header.length).setValues(values);
+  if (appendRows.length) {
+    sh.getRange(
+      sh.getLastRow() + 1,
+      1,
+      appendRows.length,
+      header.length
+    ).setValues(appendRows);
+  }
 
   return { ok: true, updated: attendanceArray.length };
 }
@@ -198,41 +198,213 @@ function upsertAttendance(
 function ensureAttendanceHeader(sh) {
   if (!sh) {
     // Create the sheet if it doesn't exist
-    const ss = SpreadsheetApp.getActive();
+    const ss = getAttendanceSpreadsheet_();
     sh = ss.insertSheet(SHEET_NAMES_ATTENDANCE.attendance);
   }
 
   const lastCol = sh.getLastColumn();
   if (lastCol === 0) {
-    // Sheet is empty, add headers
-    const want = [
-      ATTEND_HEADERS.date,
-      ATTEND_HEADERS.name,
-      ATTEND_HEADERS.present,
-      ATTEND_HEADERS.excused,
-      ATTEND_HEADERS.level,
-      ATTEND_HEADERS.gender,
-      ATTEND_HEADERS.ts,
-    ];
-    sh.getRange(1, 1, 1, want.length).setValues([want]);
-    return;
+    writeAttendanceHeader_(sh);
+    return sh;
   }
 
   const header = sh.getRange(1, 1, 1, lastCol).getValues()[0];
-  const want = [
-    ATTEND_HEADERS.date,
-    ATTEND_HEADERS.name,
-    ATTEND_HEADERS.present,
-    ATTEND_HEADERS.excused,
-    ATTEND_HEADERS.level,
-    ATTEND_HEADERS.gender,
-    ATTEND_HEADERS.ts,
-  ];
-  // If header is missing or partial, set it (idempotent, preserves existing trailing columns)
-  if (!header || header[0] !== ATTEND_HEADERS.date) {
-    sh.clearContents();
-    sh.getRange(1, 1, 1, want.length).setValues([want]);
+  if (!isCurrentAttendanceHeader_(header)) {
+    throw new Error(
+      'Master Attendance still uses the legacy format. Choose Attendance > Initialize Attendance Status Tracking first.'
+    );
   }
+
+  return sh;
+}
+
+function initializeAttendanceStatusTracking() {
+  const result = initializeAttendanceStatusTrackingCore_();
+  SpreadsheetApp.getUi().alert(
+    result.alreadyCurrent
+      ? 'Attendance is ready for Present, Absent, Excused, and Tardy statuses.'
+      : `Attendance migration complete: ${result.migratedCount} record(s) converted. ${result.unmatchedCount} unmatched legacy record(s) remain in the hidden archive.`
+  );
+}
+
+function runAttendanceStatusMigration() {
+  return initializeAttendanceStatusTrackingCore_();
+}
+
+function repairEmptyAttendanceStatusTracking_() {
+  const spreadsheet = getAttendanceSpreadsheet_();
+  let attendance = spreadsheet.getSheetByName(
+    SHEET_NAMES_ATTENDANCE.attendance
+  );
+  if (!attendance) {
+    attendance = spreadsheet.insertSheet(SHEET_NAMES_ATTENDANCE.attendance);
+  }
+  if (attendance.getLastRow() > 1) return false;
+
+  const header = attendance.getLastColumn()
+    ? attendance
+        .getRange(1, 1, 1, attendance.getLastColumn())
+        .getDisplayValues()[0]
+    : [];
+  if (isCurrentAttendanceHeader_(header)) return false;
+
+  attendance.clear();
+  writeAttendanceHeader_(attendance);
+  formatAttendanceSheet_(attendance);
+  return true;
+}
+
+function initializeAttendanceStatusTrackingCore_() {
+  const spreadsheet = getAttendanceSpreadsheet_();
+  const roster = spreadsheet.getSheetByName(SHEET_NAMES_ATTENDANCE.roster);
+  if (!roster || roster.getLastRow() < 2) {
+    throw new Error(
+      'Initialize the streamlined Swimmers roster before attendance.'
+    );
+  }
+  const rosterByName = getRosterByName_(roster);
+  let attendance = spreadsheet.getSheetByName(
+    SHEET_NAMES_ATTENDANCE.attendance
+  );
+  if (!attendance)
+    attendance = spreadsheet.insertSheet(SHEET_NAMES_ATTENDANCE.attendance);
+
+  const currentValues = attendance.getDataRange().getValues();
+  const currentHeader = currentValues[0] || [];
+  if (
+    attendance.getLastColumn() === 0 ||
+    isCurrentAttendanceHeader_(currentHeader)
+  ) {
+    if (attendance.getLastColumn() === 0) writeAttendanceHeader_(attendance);
+    formatAttendanceSheet_(attendance);
+    return {
+      ok: true,
+      alreadyCurrent: true,
+      migratedCount: 0,
+      unmatchedCount: 0,
+    };
+  }
+
+  const archive = attendance
+    .copyTo(spreadsheet)
+    .setName(
+      `Master Attendance Legacy ${Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmmss')}`
+    );
+  archive.hideSheet();
+  const legacyIndex = indexMap(currentHeader);
+  const migratedRows = [];
+  let unmatched = 0;
+  currentValues.slice(1).forEach(row => {
+    const date = toDateString(val(row, legacyIndex, 'Date'));
+    const name = String(val(row, legacyIndex, 'Name') || '').trim();
+    if (!date || !name) return;
+    const swimmer = rosterByName.get(name.toLocaleLowerCase());
+    if (!swimmer) {
+      unmatched++;
+      return;
+    }
+    migratedRows.push([
+      date,
+      swimmer.id,
+      toBool(val(row, legacyIndex, 'Excused'))
+        ? 'Excused'
+        : toBool(val(row, legacyIndex, 'Present'))
+          ? 'Present'
+          : 'Absent',
+      swimmer.name,
+      swimmer.level,
+      swimmer.gender,
+      val(row, legacyIndex, 'Timestamp') || new Date().toISOString(),
+    ]);
+  });
+
+  attendance.clear();
+  writeAttendanceHeader_(attendance);
+  if (migratedRows.length)
+    attendance
+      .getRange(2, 1, migratedRows.length, migratedRows[0].length)
+      .setValues(migratedRows);
+  formatAttendanceSheet_(attendance);
+  return {
+    ok: true,
+    alreadyCurrent: false,
+    migratedCount: migratedRows.length,
+    unmatchedCount: unmatched,
+  };
+}
+
+function writeAttendanceHeader_(sheet) {
+  sheet
+    .getRange(1, 1, 1, 7)
+    .setValues([
+      [
+        ATTEND_HEADERS.date,
+        ATTEND_HEADERS.id,
+        ATTEND_HEADERS.status,
+        ATTEND_HEADERS.name,
+        ATTEND_HEADERS.level,
+        ATTEND_HEADERS.gender,
+        ATTEND_HEADERS.ts,
+      ],
+    ]);
+}
+
+function isCurrentAttendanceHeader_(header) {
+  return (
+    String(header[0] || '').trim() === ATTEND_HEADERS.date &&
+    String(header[1] || '').trim() === ATTEND_HEADERS.id &&
+    String(header[2] || '').trim() === ATTEND_HEADERS.status
+  );
+}
+
+function formatAttendanceSheet_(sheet) {
+  sheet
+    .getRange(1, 1, 1, 7)
+    .setFontWeight('bold')
+    .setBackground('#1c4587')
+    .setFontColor('#ffffff');
+  sheet.setFrozenRows(1);
+  sheet
+    .getRange(2, 3, Math.max(sheet.getMaxRows() - 1, 1), 1)
+    .setDataValidation(
+      SpreadsheetApp.newDataValidation()
+        .requireValueInList(ATTENDANCE_STATUSES)
+        .setAllowInvalid(false)
+        .build()
+    );
+  sheet.setColumnWidth(1, 105);
+  sheet.setColumnWidth(2, 240);
+  sheet.setColumnWidth(3, 105);
+  sheet.setColumnWidth(4, 190);
+  applySquadRowColorsToSheet_(sheet);
+}
+
+function getRosterByName_(roster) {
+  const values = roster.getDataRange().getValues();
+  const index = indexMap(values[0]);
+  const result = new Map();
+  values.slice(1).forEach(row => {
+    const name = String(val(row, index, ROSTER_HEADERS.name) || '').trim();
+    const id = String(val(row, index, ROSTER_HEADERS.id) || '').trim();
+    if (!name || !id) return;
+    result.set(name.toLocaleLowerCase(), {
+      id,
+      name,
+      level: val(row, index, ROSTER_HEADERS.level),
+      gender: val(row, index, ROSTER_HEADERS.gender),
+    });
+  });
+  return result;
+}
+
+function normalizeAttendanceStatus_(status) {
+  const value = String(status || '')
+    .trim()
+    .toLowerCase();
+  return (
+    ATTENDANCE_STATUSES.find(candidate => candidate.toLowerCase() === value) ||
+    'Absent'
+  );
 }
 
 function indexMap(header) {
@@ -269,21 +441,20 @@ function toDateString(v) {
 // Exposed to client
 function api_getRosterAndAttendance(yyyy_mm_dd) {
   const roster = getRosterSorted();
-  const attendanceByName = getAttendanceForDate(yyyy_mm_dd);
-  // Merge attendance flags (default false if not set)
+  const attendanceById = getAttendanceForDate(yyyy_mm_dd);
   const merged = roster.map(r => ({
+    id: r.id,
     name: r.name,
     level: r.level,
     gender: r.gender,
-    present: !!attendanceByName[r.name]?.present,
-    excused: !!attendanceByName[r.name]?.excused,
+    status: attendanceById[r.id] || 'Absent',
   }));
   return { date: yyyy_mm_dd, roster: merged };
 }
 
 function api_saveAttendance(
   yyyy_mm_dd,
-  attendanceList /* [{name, present, excused, level, gender}] */
+  attendanceList /* [{id, name, status, level, gender}] */
 ) {
   return upsertAttendance(yyyy_mm_dd, attendanceList);
 }

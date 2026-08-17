@@ -2,15 +2,56 @@
 
 // Build the Coach Tools menu on every open
 function onOpen() {
-  // Setup the full CoachTools menu from the library (includes all functionality)
-  CoachToolsCore.setupCoachToolsMenu();
-
-  // Add our attendance feature as a separate menu
   const ui = SpreadsheetApp.getUi();
-  ui.createMenu('Attendance')
-    .addItem('📋 Open Attendance Tracker (Sidebar)', 'openAttendanceSidebar')
-    .addItem('🔗 Show Web App Link', 'showAttendanceWebLink')
+  ui.createMenu('Swim Tools')
+    .addItem('Open Attendance', 'openAttendanceSidebar')
+    .addItem(
+      'Set Up Attendance Status Tracking',
+      'initializeAttendanceStatusTracking'
+    )
+    .addItem('Show Attendance Web App Link', 'showAttendanceWebLink')
+    .addSeparator()
+    .addItem('Remove Swimmer…', 'removeSwimmer')
+    .addSeparator()
+    .addItem('Refresh Tryout Rankings', 'buildLiveTryoutRankings')
+    .addItem(
+      'Assign Top 15 Varsity / Remaining JV',
+      'assignVarsityLevelsFromTryoutRankings'
+    )
+    .addItem('Refresh Squad Colors', 'applySquadColorCoding')
+    .addItem('Refresh Roster Announcement', 'generateRosterAnnouncement')
+    .addSeparator()
+    .addItem('Optimize Relay Assignments', 'optimizeRelayAssignments')
+    .addItem(
+      'Regenerate All Relays (Unlock All)',
+      'regenerateAllRelayAssignments'
+    )
+    .addItem(
+      'Show Relay Participation Exceptions',
+      'refreshRelayEventExceptionControls'
+    )
+    .addItem(
+      'Apply Relay Participation Exceptions',
+      'applyRelayEventExceptionsAndOptimize'
+    )
+    .addItem('Build Swimmer Assignment Summary', 'buildRelaySwimmerSummary')
+    .addItem('Create Letter Print Sheet', 'createCompactRelayPrintSheet')
     .addToUi();
+  try {
+    ensureSquadColorCoding_(SpreadsheetApp.getActive());
+  } catch (error) {
+    console.error('Squad color refresh skipped:', error);
+  }
+}
+
+function onEdit(event) {
+  if (!event) return;
+  const sheetName = event.range.getSheet().getName();
+  if (sheetName === 'Swimmers') {
+    handleRosterEdit_(event);
+  } else if (sheetName === RELAY_V1.assignments) {
+    handleRelayAssignmentEdit_(event);
+  }
 }
 
 // 1:1 wrappers to the library (keep these small and boring)
@@ -63,6 +104,7 @@ function createTestAttendanceData() {
 
 // NEW: Web app entrypoint for phones
 function doGet(e) {
+  getAttendanceSpreadsheet_();
   const t = HtmlService.createTemplateFromFile('AttendanceUI');
   t.defaultDate = Utilities.formatDate(
     new Date(),
@@ -94,15 +136,12 @@ function showAttendanceWebLink() {
 // Try to read the web app URL from the last deployment (best-effort)
 function getWebAppUrl_() {
   try {
-    // Apps Script doesn't provide a direct getter; hardcode after deploy if needed.
-    // Option A (manual): paste your deployed URL below and return it.
-    // return 'https://script.google.com/macros/s/.../exec';
-
-    // Option B (Property): store once after deploy
     return (
+      ScriptApp.getService().getUrl() ||
       PropertiesService.getScriptProperties().getProperty(
         'ATTENDANCE_WEB_APP_URL'
-      ) || ''
+      ) ||
+      ''
     );
   } catch (e) {
     return '';
@@ -173,7 +212,7 @@ function processCompleteTryouts() {
   CoachToolsCore.processCompleteTryouts();
 }
 function generateRosterAnnouncement() {
-  CoachToolsCore.generateRosterAnnouncement();
+  generateRosterAnnouncementFromCurrentRoster_();
 }
 function applySwimmersColorCoding() {
   CoachToolsCore.applySwimmersColorCoding();
