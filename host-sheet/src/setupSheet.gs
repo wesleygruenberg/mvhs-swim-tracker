@@ -9,8 +9,14 @@ function onOpen() {
       'Set Up Attendance Status Tracking',
       'initializeAttendanceStatusTracking'
     )
+    .addItem('Refresh Attendance Dashboard Sheet', 'createAttendanceSummary')
+    .addItem(
+      'Generate Final Attendance Report (Sheet + Doc)',
+      'generateFinalAttendanceReport'
+    )
     .addItem('Show Attendance Web App Link', 'showAttendanceWebLink')
     .addSeparator()
+    .addItem('Add Swimmer…', 'openAddSwimmerSidebar')
     .addItem('Remove Swimmer…', 'removeSwimmer')
     .addSeparator()
     .addItem('Refresh Tryout Rankings', 'buildLiveTryoutRankings')
@@ -20,8 +26,13 @@ function onOpen() {
     )
     .addItem('Refresh Squad Colors', 'applySquadColorCoding')
     .addItem('Refresh Roster Announcement', 'generateRosterAnnouncement')
+    .addItem('Refresh PR Page', 'refreshPRPage')
+    .addSeparator()
+    .addItem('Add Roster Export Columns to Swimmers', 'addRosterExportColumns')
+    .addItem('Export Roster CSV', 'exportRosterCsv')
     .addSeparator()
     .addItem('Optimize Relay Assignments', 'optimizeRelayAssignments')
+    .addItem('Refresh Relay Swimmer Availability', 'refreshRelayAvailability')
     .addItem(
       'Regenerate All Relays (Unlock All)',
       'regenerateAllRelayAssignments'
@@ -34,8 +45,64 @@ function onOpen() {
       'Apply Relay Participation Exceptions',
       'applyRelayEventExceptionsAndOptimize'
     )
-    .addItem('Build Swimmer Assignment Summary', 'buildRelaySwimmerSummary')
-    .addItem('Create Letter Print Sheet', 'createCompactRelayPrintSheet')
+    .addItem(
+      'Build Relay Swimmer Assignment Summary',
+      'buildRelaySwimmerSummary'
+    )
+    .addItem(
+      'Re-evaluate Relay Meet (no assignment changes)',
+      'refreshRelayNamesAndPrintOutputs'
+    )
+    .addItem('Generate Relay PDFs (Letter)', 'generateRelayPdfs')
+    .addItem('Create Relay Print Sheet', 'createCompactRelayPrintSheet')
+    .addItem(
+      'Renumber Relay Events (Mavericks Invite)',
+      'renumberRelayEventsForMavericksInvite'
+    )
+    .addItem(
+      'Generate Relay Entry Cards (Google Doc)',
+      'generateRelayEntryCards'
+    )
+    .addSeparator()
+    .addItem(
+      'Set Up Standard Meet Optimizer',
+      'initializeStandardMeetOptimizer'
+    )
+    .addItem(
+      'Sync Standard Meet Entry Counts (from template)',
+      'syncStandardMeetEntryCounts'
+    )
+    .addItem(
+      'Optimize Standard Meet Assignments',
+      'optimizeStandardMeetAssignments'
+    )
+    .addItem(
+      'Regenerate All Standard Meet Assignments (Unlock All)',
+      'regenerateAllStandardMeetAssignments'
+    )
+    .addItem(
+      'Show Standard Meet Participation Exceptions',
+      'refreshStandardMeetExceptionControls'
+    )
+    .addItem(
+      'Apply Standard Meet Participation Exceptions',
+      'applyStandardMeetExceptionsAndOptimize'
+    )
+    .addItem(
+      'Build Standard Meet Swimmer Assignment Summary',
+      'buildStandardMeetSwimmerSummary'
+    )
+    .addItem(
+      'Re-evaluate Standard Meet (no assignment changes)',
+      'refreshStandardMeetAndPrintOutputs'
+    )
+    .addItem('Create Standard Meet Print Sheet', 'createStandardMeetPrintSheet')
+    .addItem(
+      'Generate Standard Meet Entry Cards',
+      'generateStandardMeetEntryCards'
+    )
+    .addSeparator()
+    .addItem('Run Meet Verification (dev)', 'showMeetVerification')
     .addToUi();
   try {
     ensureSquadColorCoding_(SpreadsheetApp.getActive());
@@ -51,6 +118,8 @@ function onEdit(event) {
     handleRosterEdit_(event);
   } else if (sheetName === RELAY_V1.assignments) {
     handleRelayAssignmentEdit_(event);
+  } else if (sheetName === STANDARD_MEET_V1.assignments) {
+    handleStandardMeetAssignmentEdit_(event);
   }
 }
 
@@ -95,7 +164,10 @@ function openAttendanceSidebar() {
 }
 
 function createAttendanceSummary() {
-  CoachToolsCore.createAttendanceSummary();
+  const result = refreshAttendanceDashboardSheet();
+  SpreadsheetApp.getUi().alert(
+    `Attendance Dashboard refreshed with ${result.rows} daily row(s).`
+  );
 }
 
 function createTestAttendanceData() {
@@ -104,6 +176,18 @@ function createTestAttendanceData() {
 
 // NEW: Web app entrypoint for phones
 function doGet(e) {
+  const access = getAttendanceCoachAccess_();
+  if (!access.authorized) {
+    return HtmlService.createHtmlOutput(
+      '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">' +
+        '<style>body{margin:0;padding:32px 20px;font-family:Arial,sans-serif;color:#243b53;background:#f4f7fa}' +
+        'main{max-width:520px;margin:auto;padding:24px;background:#fff;border:1px solid #d8dee8;border-radius:8px}' +
+        'h1{margin:0 0 12px;font-size:22px}p{line-height:1.5;color:#52606d}</style></head>' +
+        '<body><main><h1>Attendance access denied</h1>' +
+        '<p>Open this app with the Google account authorized by the team administrator.</p>' +
+        '</main></body></html>'
+    ).setTitle('Attendance access denied');
+  }
   getAttendanceSpreadsheet_();
   const t = HtmlService.createTemplateFromFile('AttendanceUI');
   t.defaultDate = Utilities.formatDate(
