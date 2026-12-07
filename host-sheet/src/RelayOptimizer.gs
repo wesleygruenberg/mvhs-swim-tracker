@@ -9,6 +9,7 @@ const RELAY_V1_PRINT_SHEET = 'Relay Print Sheet';
 
 const RELAY_V1_CONFIG_HEADERS = [
   'Priority',
+  'Event #',
   'Active',
   'Event',
   'Level',
@@ -23,6 +24,72 @@ const RELAY_V1_CONFIG_HEADERS = [
   'Max Teams',
   'Max Relay Count',
 ];
+
+// Pre-'Event #' header layout, kept only so the one-time migration function
+// (renumberRelayEventsForMavericksInvite_) can recognize a not-yet-migrated
+// sheet before RELAY_V1_CONFIG_HEADERS gained the 'Event #' column.
+const RELAY_V1_CONFIG_HEADERS_LEGACY_ = [
+  'Priority',
+  'Active',
+  'Event',
+  'Level',
+  'Gender',
+  'Leg 1 Event',
+  'Leg 2 Event',
+  'Leg 3 Event',
+  'Leg 4 Event',
+  'Leg 5 Event',
+  'Leg 6 Event',
+  'Grade Restriction',
+  'Max Teams',
+  'Max Relay Count',
+];
+
+// Official event numbers for the 2026 Mavericks Relays invite (Mountain View
+// HS host), keyed by normalized `${event name}|${level}` so both the M and F
+// rows of an event (which always share one event number) resolve the same
+// way. Built with relayV1NormalizeEventName_/relayV1Level_.
+const RELAY_V1_MAVERICKS_EVENT_NUMBERS_ = {
+  '200medleyrelay|Varsity': 1,
+  '200medleyrelay|JV': 2,
+  '350freerelay|Varsity': 3,
+  '200flyrelay|Varsity': 4,
+  '200flyrelay|JV': 5,
+  '200breastrelay|Varsity': 6,
+  '200breastrelay|JV': 7,
+  '200freerelay|Varsity': 8,
+  '200freerelay|JV': 9,
+  '400imrelay|Varsity': 10,
+  '400imrelay|JV': 11,
+  'intertuberelay|Varsity': 12,
+  // Some seasons run Intertube open to any level rather than Varsity-only;
+  // both keys resolve to the same event number.
+  'intertuberelay|Any': 12,
+  '200backrelay|Varsity': 13,
+  '200backrelay|JV': 14,
+  '400freerelay|Varsity': 15,
+  '400freerelay|JV': 16,
+  '200mixedmedleyrelay|Varsity': 17,
+  '200froshfreerelay|Any': 18,
+  'allcoachesrelay|Any': 19,
+};
+
+function relayV1MavericksEventKey_(eventName, level) {
+  return `${relayV1NormalizeEventName_(eventName)}|${relayV1Level_(level)}`;
+}
+
+// Looks up a canonical Mavericks event number, tolerating the "Coaches
+// Relay" short name some seasons use in place of "All Coaches Relay".
+function relayV1MavericksEventNumber_(eventName, level) {
+  const key = relayV1MavericksEventKey_(eventName, level);
+  if (RELAY_V1_MAVERICKS_EVENT_NUMBERS_[key]) {
+    return RELAY_V1_MAVERICKS_EVENT_NUMBERS_[key];
+  }
+  if (relayV1NormalizeEventName_(eventName).endsWith('coachesrelay')) {
+    return RELAY_V1_MAVERICKS_EVENT_NUMBERS_['allcoachesrelay|Any'];
+  }
+  return undefined;
+}
 
 const RELAY_V1_ASSIGNMENT_HEADERS = [
   'Relay ID',
@@ -64,11 +131,16 @@ const RELAY_V1_COACHES_RELAY_LEGS = [
   '50 Free',
 ];
 const RELAY_V1_CONFIG_HEADER_ROW = 11;
-const RELAY_V1_EXCEPTION_FIRST_COLUMN = 16;
+// Where the exceptions and coach blocks go on a sheet that has neither yet.
+// On an existing sheet they are found by label instead — see
+// relayV1ExceptionFirstColumn_/relayV1CoachLabelColumn_. Widening the event
+// table shifts these blocks right, and hardcoding their columns is what caused
+// a second, offset copy of each block to be stamped over the coach's lists
+// when 'Event #' was added.
+const RELAY_V1_EXCEPTION_FIRST_COLUMN = 17;
 const RELAY_V1_EXCEPTION_FIRST_DATA_ROW = 3;
 const RELAY_V1_EXCEPTION_MAX_ROWS = 20;
-const RELAY_V1_COACH_LABEL_COLUMN = 19;
-const RELAY_V1_COACH_NAME_COLUMN = 20;
+const RELAY_V1_COACH_LABEL_COLUMN = 20;
 const RELAY_V1_COACH_FIRST_DATA_ROW = 3;
 const RELAY_V1_COACH_MAX_ROWS = 3;
 const RELAY_V1_CONSTRAINTS = [
@@ -117,6 +189,99 @@ function regenerateAllRelayAssignments() {
   const result = optimizeRelayAssignments_(spreadsheet);
   SpreadsheetApp.getUi().alert(
     `${relayV1Summary_(result)} ${unlockedRelays} relay(s) unlocked and regenerated.`
+  );
+}
+
+/**
+ * Clears every leg whose swimmer is no longer eligible — retired, deleted,
+ * marked unavailable, or moved between Varsity and JV — without re-running the
+ * optimizer. Locked relays are cleaned too and stay locked, so the coach can
+ * work through the blanks by hand. Run Optimize afterwards to have the blanks
+ * filled automatically instead.
+ */
+function refreshRelayAvailability() {
+  const ui = SpreadsheetApp.getUi();
+  const spreadsheet = SpreadsheetApp.getActive();
+  const configSheet = prepareRelayV1Config_(spreadsheet);
+  if (!relayV1SameConfigHeaders_(configSheet)) {
+    ui.alert(
+      'Run "Set Up Relay Optimizer" first to create the Relay Events sheet.'
+    );
+    return;
+  }
+
+  const assignments = prepareRelayV1Assignments_(spreadsheet);
+  if (!relayV1DataRowCount_(assignments)) {
+    ui.alert(
+      'Run "Optimize Relay Assignments" first — there is nothing to refresh.'
+    );
+    return;
+  }
+
+  const constraints = readRelayV1Constraints_(configSheet);
+  const config = readRelayV1Config_(configSheet, constraints);
+  const exceptions = relayV1ReadExceptions_(configSheet);
+  const coachNames = relayV1ReadCoachRelayNames_(configSheet);
+  const allSwimmers = readRelayV1Swimmers_(spreadsheet);
+  const swimmers = allSwimmers.filter(
+    swimmer => !relayV1IsUnavailable_(swimmer, exceptions)
+  );
+
+  const numRows = relayV1DataRowCount_(assignments);
+  const range = assignments.getRange(
+    2,
+    1,
+    numRows,
+    RELAY_V1_ASSIGNMENT_HEADERS.length
+  );
+  // Locked rows are the coach's decision and are never edited here — they get
+  // a Notes entry from relayV1RefreshAssignmentsSheet_ instead. Only unlocked
+  // rows have ineligible swimmers cleared, and only Optimize refills them.
+  const lockColumn = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Lock');
+  const currentRows = range.getValues();
+  const unlockedRows = currentRows.filter(
+    row => !relayV1Boolean_(row[lockColumn])
+  );
+  const sanitizedUnlocked = relayV1SanitizeAssignmentRows_(
+    unlockedRows,
+    allSwimmers,
+    config,
+    constraints,
+    exceptions
+  );
+  let unlockedIndex = 0;
+  const sanitized = {
+    blankedLegs: sanitizedUnlocked.blankedLegs,
+    rows: currentRows.map(row =>
+      relayV1Boolean_(row[lockColumn])
+        ? row
+        : sanitizedUnlocked.rows[unlockedIndex++]
+    ),
+  };
+
+  // Blanking a leg would violate the leftover requireValueInList rule on that
+  // cell, so drop the leg-name validation before writing and rebuild it after.
+  RELAY_V1_LEG_NAME_COLS.forEach(column =>
+    assignments.getRange(2, column, numRows, 1).clearDataValidations()
+  );
+  SpreadsheetApp.flush();
+  range.setValues(sanitized.rows);
+  applyRelayV1LegDropdowns_(
+    assignments,
+    swimmers,
+    config,
+    constraints,
+    exceptions,
+    coachNames
+  );
+  relayV1RefreshAssignmentsSheet_(spreadsheet, assignments);
+
+  ui.alert(
+    sanitized.blankedLegs
+      ? `${sanitized.blankedLegs} leg(s) cleared on unlocked relays for swimmers who are no longer eligible. ` +
+          'Locked relays were left exactly as they are — see the Notes column for what needs attention, ' +
+          'then pick replacements from the leg dropdowns or run Optimize Relay Assignments to fill the blanks.'
+      : 'Every unlocked relay leg is still filled by an eligible swimmer. Nothing to clear.'
   );
 }
 
@@ -239,6 +404,136 @@ function applyOfficialRelayMeetRules() {
   );
 }
 
+/**
+ * One-time (but safe to re-run) migration: adds the 'Event #' column to
+ * Relay Events if it isn't there yet, numbers every row against the 2026
+ * Mavericks Relays invite's official 19-event program, and reorders rows to
+ * match. Preserves every existing row and its hand-edited fields (Max Teams,
+ * Grade Restriction, custom rows) — only inserts a column and reorders rows,
+ * never clears/reseeds the sheet.
+ */
+function renumberRelayEventsForMavericksInvite() {
+  const ui = SpreadsheetApp.getUi();
+  const spreadsheet = SpreadsheetApp.getActive();
+  const sheet = spreadsheet.getSheetByName(RELAY_V1.config);
+  if (!sheet) {
+    ui.alert(
+      'No "Relay Events" sheet found. Run "Set Up Relay Optimizer" first.'
+    );
+    return;
+  }
+
+  const result = relayV1EnsureEventNumberColumn_(sheet);
+  if (!result.headerRow) {
+    ui.alert(
+      'Could not find the Relay Events header row. Run "Set Up Relay Optimizer" first.'
+    );
+    return;
+  }
+  formatRelayV1Config_(sheet);
+  if (!result.dataRows) {
+    ui.alert('Relay Events has no event rows to renumber yet.');
+    return;
+  }
+  ui.alert(
+    `${result.matched} row(s) matched against the 19-event Mavericks Relays program and renumbered. ` +
+      `${result.unmatched} row(s) left unmatched — check for renamed or duplicate events and number them by hand if needed.`
+  );
+}
+
+/**
+ * UI-free half of the 'Event #' migration, safe to re-run and cheap when the
+ * sheet is already migrated. Every entry point calls this through
+ * prepareRelayV1Config_ so the sheet can never be left on the pre-'Event #'
+ * layout that the column constants (RELAY_V1_EXCEPTION_FIRST_COLUMN and
+ * friends) no longer describe.
+ *
+ * insertColumnBefore(2) shifts the whole sheet, so the exceptions and coach
+ * blocks to the right of the event table travel with their data intact — they
+ * are located by label afterwards (relayV1FindLabelColumn_) rather than by a
+ * constant, so no rescue/rewrite is needed.
+ */
+function relayV1EnsureEventNumberColumn_(sheet) {
+  const empty = { headerRow: 0, dataRows: 0, matched: 0, unmatched: 0 };
+  const scanRows = Math.min(sheet.getLastRow(), RELAY_V1_CONFIG_HEADER_ROW + 1);
+  if (scanRows < 1) return empty;
+
+  const rows = sheet
+    .getRange(1, 1, scanRows, RELAY_V1_CONFIG_HEADERS.length)
+    .getDisplayValues();
+  let headerRow = 0;
+  let alreadyMigrated = false;
+  for (let i = 0; i < rows.length; i++) {
+    if (
+      RELAY_V1_CONFIG_HEADERS.every(
+        (header, column) => rows[i][column] === header
+      )
+    ) {
+      headerRow = i + 1;
+      alreadyMigrated = true;
+      break;
+    }
+    if (
+      RELAY_V1_CONFIG_HEADERS_LEGACY_.every(
+        (header, column) => rows[i][column] === header
+      )
+    ) {
+      headerRow = i + 1;
+      break;
+    }
+  }
+  if (!headerRow) return empty;
+
+  if (!alreadyMigrated) {
+    sheet.insertColumnBefore(2);
+    sheet.getRange(headerRow, 2).setValue('Event #');
+  }
+
+  const dataRows = sheet.getLastRow() - headerRow;
+  if (dataRows <= 0)
+    return { headerRow, dataRows: 0, matched: 0, unmatched: 0 };
+
+  const index = relayV1HeaderIndex_(RELAY_V1_CONFIG_HEADERS);
+  const values = sheet
+    .getRange(headerRow + 1, 1, dataRows, RELAY_V1_CONFIG_HEADERS.length)
+    .getValues();
+
+  let matched = 0;
+  let unmatched = 0;
+  values.forEach(row => {
+    const eventNumber = relayV1MavericksEventNumber_(
+      relayV1Cell_(row, index, 'Event'),
+      relayV1Cell_(row, index, 'Level')
+    );
+    if (eventNumber) {
+      row[index['Event #']] = eventNumber;
+      matched++;
+    } else {
+      unmatched++;
+    }
+  });
+
+  const ordered = values
+    .map((row, position) => ({ row, position }))
+    .sort((a, b) => {
+      const aNum = a.row[index['Event #']];
+      const bNum = b.row[index['Event #']];
+      const aBlank = aNum === '' || aNum === null || aNum === undefined;
+      const bBlank = bNum === '' || bNum === null || bNum === undefined;
+      if (aBlank && bBlank) return a.position - b.position;
+      if (aBlank) return 1;
+      if (bBlank) return -1;
+      if (aNum !== bNum) return aNum - bNum;
+      return a.position - b.position;
+    })
+    .map(entry => entry.row);
+
+  sheet
+    .getRange(headerRow + 1, 1, ordered.length, RELAY_V1_CONFIG_HEADERS.length)
+    .setValues(ordered);
+  return { headerRow, dataRows, matched, unmatched };
+}
+
 function refreshRelayAssignmentsIfConfigured_() {
   const spreadsheet = SpreadsheetApp.getActive();
   if (!spreadsheet.getSheetByName(RELAY_V1.config)) return;
@@ -247,6 +542,224 @@ function refreshRelayAssignmentsIfConfigured_() {
   } catch (error) {
     console.error('Relay refresh skipped:', error);
   }
+}
+
+function refreshRelayNamesFromRoster_(spreadsheet, rename) {
+  const assignments = spreadsheet.getSheetByName(RELAY_V1.assignments);
+  if (!assignments || assignments.getLastRow() < 2) {
+    return { ok: false, changedCells: 0, unresolvedIds: 0, fallbackCells: 0 };
+  }
+  if (relayV1SameHeaders_(assignments, RELAY_V1_ASSIGNMENT_HEADERS)) {
+    return relayV1RefreshAssignmentNamesFromRoster_(
+      spreadsheet,
+      assignments,
+      rename
+    );
+  }
+  return relayV1RefreshLegacyAssignmentNames_(assignments, rename);
+}
+
+function relayV1RosterNamesById_(spreadsheet) {
+  const roster = spreadsheet.getSheetByName(RELAY_V1.roster);
+  if (!roster || roster.getLastRow() < 2) return new Map();
+  const values = roster.getDataRange().getValues();
+  const index = relayV1HeaderIndex_(values[0]);
+  const idColumn = index['Swimmer ID'];
+  const nameColumn = index.Name;
+  if (idColumn === undefined || nameColumn === undefined) return new Map();
+  const names = new Map();
+  values.slice(1).forEach(row => {
+    const id = String(row[idColumn] || '').trim();
+    const name = String(row[nameColumn] || '').trim();
+    if (id && name) names.set(id, name);
+  });
+  return names;
+}
+
+function relayV1RefreshAssignmentNamesFromRoster_(
+  spreadsheet,
+  assignments,
+  rename
+) {
+  const namesById = relayV1RosterNamesById_(spreadsheet);
+  if (!namesById.size) {
+    return { ok: false, changedCells: 0, unresolvedIds: 0, fallbackCells: 0 };
+  }
+
+  const configSheet = spreadsheet.getSheetByName(RELAY_V1.config);
+  const constraints = configSheet
+    ? readRelayV1Constraints_(configSheet)
+    : { maxCountedEvents: RELAY_V1_MAX_COMPETITOR_EVENTS };
+  const config = configSheet
+    ? readRelayV1Config_(configSheet, constraints)
+    : [];
+  const eventByKey = new Map(
+    config.map(event => [
+      `${event.event}|${event.level}|${event.gender}`,
+      event,
+    ])
+  );
+  const values = assignments
+    .getRange(
+      2,
+      1,
+      relayV1DataRowCount_(assignments),
+      RELAY_V1_ASSIGNMENT_HEADERS.length
+    )
+    .getValues();
+  const oldName = String((rename && rename.oldName) || '').trim();
+  const newName = String((rename && rename.newName) || '').trim();
+  let changedCells = 0;
+  let unresolvedIds = 0;
+  let fallbackCells = 0;
+
+  values.forEach(row => {
+    const eventName = String(row[1] || '').trim();
+    const level = relayV1Level_(row[3]);
+    const gender = relayV1Gender_(row[4]);
+    const event = eventByKey.get(`${eventName}|${level}|${gender}`) || {
+      event: eventName,
+      legs: [],
+    };
+    RELAY_V1_LEG_ID_COLS_0.forEach((idColumn, legIndex) => {
+      const nameColumn = RELAY_V1_LEG_NAME_COLS_0[legIndex];
+      const id = String(row[idColumn] || '').trim();
+      const currentDisplay = String(row[nameColumn] || '').trim();
+      if (id) {
+        const currentName = namesById.get(id);
+        if (!currentName) {
+          if (currentDisplay) unresolvedIds++;
+          return;
+        }
+        const displayName = relayV1LegDisplayName_(
+          event,
+          legIndex,
+          currentName
+        );
+        if (row[nameColumn] !== displayName) {
+          row[nameColumn] = displayName;
+          changedCells++;
+        }
+        return;
+      }
+      if (
+        oldName &&
+        newName &&
+        !relayV1IsCoachesRelay_(eventName) &&
+        relayV1RawSwimmerName_(currentDisplay).trim() === oldName
+      ) {
+        row[nameColumn] = currentDisplay.replace(oldName, newName);
+        changedCells++;
+        fallbackCells++;
+      }
+    });
+  });
+
+  const rowCount = Math.max(assignments.getMaxRows() - 1, values.length, 1);
+  RELAY_V1_LEG_NAME_COLS_0.forEach(column => {
+    assignments.getRange(2, column + 1, rowCount, 1).clearDataValidations();
+  });
+  SpreadsheetApp.flush();
+  if (changedCells) {
+    assignments
+      .getRange(2, 1, values.length, RELAY_V1_ASSIGNMENT_HEADERS.length)
+      .setValues(values);
+  }
+
+  let validationRefreshed = false;
+  if (
+    configSheet &&
+    typeof readRelayV1Swimmers_ === 'function' &&
+    typeof applyRelayV1LegDropdowns_ === 'function'
+  ) {
+    const exceptions = relayV1ReadExceptions_(configSheet);
+    const swimmers = readRelayV1Swimmers_(spreadsheet).filter(
+      swimmer => !relayV1IsUnavailable_(swimmer, exceptions)
+    );
+    applyRelayV1LegDropdowns_(
+      assignments,
+      swimmers,
+      config,
+      constraints,
+      exceptions,
+      relayV1ReadCoachRelayNames_(configSheet)
+    );
+    validationRefreshed = true;
+  }
+
+  const summary = relayV1RefreshAssignmentsSheet_(spreadsheet, assignments);
+  return {
+    ok: true,
+    changedCells,
+    unresolvedIds,
+    fallbackCells,
+    validationRefreshed,
+    swimmerCount: summary && summary.swimmerCount ? summary.swimmerCount : 0,
+  };
+}
+
+function relayV1RefreshLegacyAssignmentNames_(assignments, rename) {
+  const oldName = String((rename && rename.oldName) || '').trim();
+  const newName = String((rename && rename.newName) || '').trim();
+  if (!oldName || !newName || oldName === newName) {
+    return {
+      ok: false,
+      legacy: true,
+      changedCells: 0,
+      unresolvedIds: 0,
+      fallbackCells: 0,
+    };
+  }
+  const values = assignments.getDataRange().getValues();
+  const headerRow = values.findIndex(
+    row =>
+      String(row[0] || '').trim() === 'Event' &&
+      row.some(value => /^Leg \d+$/.test(String(value || '').trim()))
+  );
+  if (headerRow === -1) {
+    return {
+      ok: false,
+      legacy: true,
+      changedCells: 0,
+      unresolvedIds: 0,
+      fallbackCells: 0,
+    };
+  }
+  const legColumns = values[headerRow]
+    .map((value, column) =>
+      /^Leg \d+$/.test(String(value || '').trim()) ? column : -1
+    )
+    .filter(column => column !== -1);
+  let changedCells = 0;
+  for (let rowIndex = headerRow + 1; rowIndex < values.length; rowIndex++) {
+    legColumns.forEach(column => {
+      const display = String(values[rowIndex][column] || '').trim();
+      const rawName = relayV1RawSwimmerName_(display);
+      if (rawName !== oldName) return;
+      values[rowIndex][column] = display.replace(rawName, newName);
+      changedCells++;
+    });
+  }
+  const firstDataRow = headerRow + 2;
+  const dataRowCount = values.length - headerRow - 1;
+  if (changedCells && dataRowCount > 0) {
+    assignments
+      .getRange(firstDataRow, 1, dataRowCount, values[headerRow].length)
+      .setValues(values.slice(headerRow + 1));
+  }
+  legColumns.forEach(column => {
+    assignments
+      .getRange(firstDataRow, column + 1, Math.max(dataRowCount, 1), 1)
+      .clearDataValidations();
+  });
+  return {
+    ok: true,
+    legacy: true,
+    changedCells,
+    unresolvedIds: 0,
+    fallbackCells: changedCells,
+    validationRefreshed: false,
+  };
 }
 
 function initializeRelayOptimizer_(spreadsheet) {
@@ -282,6 +795,9 @@ function prepareRelayV1Config_(spreadsheet) {
   const config =
     spreadsheet.getSheetByName(RELAY_V1.config) ||
     spreadsheet.insertSheet(RELAY_V1.config);
+  // Must run before the exception/coach blocks are written: it is what puts the
+  // sheet on the layout those blocks' columns are computed against.
+  relayV1EnsureEventNumberColumn_(config);
   relayV1EnsureConfigLayout_(config);
   relayV1EnsureExceptionControls_(config);
   relayV1EnsureCoachRelayControls_(config);
@@ -295,15 +811,22 @@ function relayV1EnsureConfigLayout_(sheet) {
     sheet.insertRowsBefore(headerRow, RELAY_V1_CONFIG_HEADER_ROW - headerRow);
   }
 
-  const existing = sheet
-    .getRange(2, 1, RELAY_V1_CONSTRAINTS.length, 2)
-    .getValues();
-  const values = RELAY_V1_CONSTRAINTS.map(([label, defaultValue], index) => [
+  // Carry existing settings over by label, not by row position: a positional
+  // read silently re-labels every toggle if the sheet's row order ever differs
+  // from RELAY_V1_CONSTRAINTS (older layouts used different wording).
+  const existing = new Map(
+    sheet
+      .getRange(2, 1, RELAY_V1_CONSTRAINTS.length, 2)
+      .getValues()
+      .map(row => [String(row[0] || '').trim(), row[1]])
+  );
+  const values = RELAY_V1_CONSTRAINTS.map(([label, defaultValue]) => [
     label,
-    existing[index][1] === '' ? defaultValue : existing[index][1],
+    existing.get(label) === undefined || existing.get(label) === ''
+      ? defaultValue
+      : existing.get(label),
   ]);
   sheet.getRange(1, 1).setValue('Relay Optimizer Constraints');
-  sheet.getRange(2, 1, values.length, 2).setValues(values);
   sheet
     .getRange(2, 2)
     .setDataValidation(
@@ -312,18 +835,48 @@ function relayV1EnsureConfigLayout_(sheet) {
         .setAllowInvalid(false)
         .build()
     );
-  sheet
-    .getRange(3, 2, values.length - 1, 1)
-    .setDataValidation(
-      SpreadsheetApp.newDataValidation()
-        .requireCheckbox()
-        .setAllowInvalid(false)
-        .build()
-    );
+  // insertCheckboxes() rather than a requireCheckbox() rule, because it also
+  // coerces cells that have lost their checkbox and are sitting as bare
+  // TRUE/FALSE text. It blanks the values it touches, so write the settings
+  // back afterwards.
+  sheet.getRange(3, 2, values.length - 1, 1).insertCheckboxes();
+  sheet.getRange(2, 1, values.length, 2).setValues(values);
+}
+
+// The exceptions and coach blocks sit to the right of the event table, so their
+// columns shift every time the table gains one (as 'Event #' did). Find them by
+// their own header labels instead of trusting the constants, and fall back to
+// the constants only when the block has not been written yet. Without this, a
+// widened event table silently writes a second, offset copy of each block on
+// top of the coach's existing lists.
+function relayV1FindLabelColumn_(sheet, row, label) {
+  const lastColumn = sheet.getLastColumn();
+  if (lastColumn < 1 || sheet.getLastRow() < row) return 0;
+  const values = sheet.getRange(row, 1, 1, lastColumn).getDisplayValues()[0];
+  const column = values.findIndex(
+    value => String(value || '').trim() === label
+  );
+  return column === -1 ? 0 : column + 1;
+}
+
+function relayV1ExceptionFirstColumn_(sheet) {
+  return (
+    relayV1FindLabelColumn_(sheet, 2, 'Unavailable for this meet') ||
+    relayV1FindLabelColumn_(sheet, 1, 'Relay Participation Exceptions') ||
+    RELAY_V1_EXCEPTION_FIRST_COLUMN
+  );
+}
+
+function relayV1CoachLabelColumn_(sheet) {
+  return (
+    relayV1FindLabelColumn_(sheet, 2, 'Slot') ||
+    relayV1FindLabelColumn_(sheet, 1, 'Coaches Relay Pre-fill') ||
+    RELAY_V1_COACH_LABEL_COLUMN
+  );
 }
 
 function relayV1EnsureExceptionControls_(sheet) {
-  const firstColumn = RELAY_V1_EXCEPTION_FIRST_COLUMN;
+  const firstColumn = relayV1ExceptionFirstColumn_(sheet);
   const choiceRange = sheet.getRange(
     RELAY_V1_EXCEPTION_FIRST_DATA_ROW,
     firstColumn,
@@ -373,12 +926,35 @@ function relayV1EnsureExceptionControls_(sheet) {
 }
 
 function relayV1EnsureCoachRelayControls_(sheet) {
-  const labelColumn = RELAY_V1_COACH_LABEL_COLUMN;
-  const nameColumn = RELAY_V1_COACH_NAME_COLUMN;
+  const labelColumn = relayV1CoachLabelColumn_(sheet);
+  const nameColumn = labelColumn + 1;
   const coachRows = Array.from(
     { length: RELAY_V1_COACH_MAX_ROWS },
     (_, index) => [`Coach ${index + 1}`]
   );
+
+  // A misaligned block (see relayV1FindLabelColumn_) can stamp the slot labels
+  // straight over the coach names. Drop a "name" that is really just its own
+  // slot label so the coach re-enters it rather than fielding a swimmer called
+  // "Coach 2".
+  const nameRange = sheet.getRange(
+    RELAY_V1_COACH_FIRST_DATA_ROW,
+    nameColumn,
+    RELAY_V1_COACH_MAX_ROWS,
+    1
+  );
+  const names = nameRange.getDisplayValues();
+  if (
+    names.some(
+      (row, index) => String(row[0] || '').trim() === `Coach ${index + 1}`
+    )
+  ) {
+    nameRange.setValues(
+      names.map((row, index) =>
+        String(row[0] || '').trim() === `Coach ${index + 1}` ? [''] : row
+      )
+    );
+  }
 
   sheet
     .getRange(1, labelColumn, 1, 2)
@@ -413,7 +989,7 @@ function relayV1ReadCoachRelayNames_(sheet) {
   const names = sheet
     .getRange(
       RELAY_V1_COACH_FIRST_DATA_ROW,
-      RELAY_V1_COACH_NAME_COLUMN,
+      relayV1CoachLabelColumn_(sheet) + 1,
       RELAY_V1_COACH_MAX_ROWS,
       1
     )
@@ -466,6 +1042,10 @@ function relayV1EnsureCoachesRelayConfig_(sheet) {
   row[index.Event] = 'All Coaches Relay';
   row[index.Level] = 'Any';
   row[index.Gender] = 'Mixed';
+  if (index['Event #'] !== undefined) {
+    row[index['Event #']] =
+      RELAY_V1_MAVERICKS_EVENT_NUMBERS_['allcoachesrelay|Any'] || '';
+  }
   RELAY_V1_COACHES_RELAY_LEGS.forEach((legEvent, legIndex) => {
     row[index[`Leg ${legIndex + 1} Event`]] = legEvent;
   });
@@ -526,7 +1106,7 @@ function relayV1ReadExceptionPlan_(sheet) {
   const values = sheet
     .getRange(
       RELAY_V1_EXCEPTION_FIRST_DATA_ROW,
-      RELAY_V1_EXCEPTION_FIRST_COLUMN,
+      relayV1ExceptionFirstColumn_(sheet),
       RELAY_V1_EXCEPTION_MAX_ROWS,
       3
     )
@@ -593,7 +1173,7 @@ function relayV1WriteExceptions_(sheet, plan) {
   sheet
     .getRange(
       RELAY_V1_EXCEPTION_FIRST_DATA_ROW,
-      RELAY_V1_EXCEPTION_FIRST_COLUMN,
+      relayV1ExceptionFirstColumn_(sheet),
       RELAY_V1_EXCEPTION_MAX_ROWS,
       3
     )
@@ -736,6 +1316,7 @@ function relayV1DefaultEvents_() {
     groupList.forEach(([level, gender]) => {
       rows.push([
         priority++,
+        relayV1MavericksEventNumber_(name, level) || '',
         true,
         name,
         level,
@@ -807,6 +1388,7 @@ function relayV1DefaultEvents_() {
   );
   rows.push([
     priority++,
+    RELAY_V1_MAVERICKS_EVENT_NUMBERS_['allcoachesrelay|Any'] || '',
     false,
     'All Coaches Relay',
     'Any',
@@ -863,12 +1445,17 @@ function optimizeRelayAssignments_(spreadsheet) {
     swimmer => !relayV1IsUnavailable_(swimmer, exceptions)
   );
   const assignments = prepareRelayV1Assignments_(spreadsheet);
-  const lockedRows = relayV1RemoveUnavailableSwimmersFromRows_(
+  const sanitized = relayV1SanitizeAssignmentRows_(
     readLockedRelayV1Rows_(assignments),
     allSwimmers,
+    config,
+    constraints,
     exceptions
   );
+  const lockedRows = sanitized.rows;
   const lockedByRelayId = new Map(lockedRows.map(row => [row[0], row]));
+  // Count loads only after sanitizing, so swimmers who were just blanked out of
+  // a locked relay do not keep consuming an event slot.
   const loads = new Map();
   lockedRows.forEach(row => {
     const event = relayV1AssignmentEvent_(row, config);
@@ -886,6 +1473,10 @@ function optimizeRelayAssignments_(spreadsheet) {
       const relayId = relayV1Id_(event, team);
       const locked = lockedByRelayId.get(relayId);
       if (locked) {
+        // A locked relay is untouchable, full stop. The optimizer used to top up
+        // blank legs on locked rows; that made "locked" mean "mostly locked",
+        // and a coach who deliberately left a leg open to fill by hand would
+        // find it filled for them. Unlock the row to have it optimized.
         outputRows.push(locked);
         continue;
       }
@@ -903,6 +1494,10 @@ function optimizeRelayAssignments_(spreadsheet) {
     }
   });
 
+  // The NOT SWIMMING block sits below the grid with its own merges and fills;
+  // clearContents() would leave those behind. Drop it before the rewrite and
+  // let relayV1RefreshAssignmentsSheet_ rebuild it against the new lineup.
+  relayV1ClearUnassignedBlock_(assignments);
   assignments.clearContents();
   // Leftover per-cell dropdown validation from a prior optimize run (e.g. a
   // run with fewer rows/different event-to-row mapping) is NOT removed by
@@ -936,7 +1531,12 @@ function optimizeRelayAssignments_(spreadsheet) {
     coachNames
   );
   relayV1RefreshAssignmentsSheet_(spreadsheet, assignments);
-  return { assignedRelays, lockedRelays: lockedRows.length, warnings };
+  return {
+    assignedRelays,
+    lockedRelays: lockedRows.length,
+    warnings,
+    blankedLegs: sanitized.blankedLegs,
+  };
 }
 
 function readRelayV1Config_(sheet, constraints) {
@@ -1082,17 +1682,27 @@ function readRelayV1JvRanks_(spreadsheet) {
   return ranksById;
 }
 
+/**
+ * `prefilled` is an optional Map of legIndex -> { swimmer, estimate } for legs
+ * the coach has already set (a locked relay). Those legs are kept verbatim and
+ * only the remaining slots are filled, which is what lets Optimize top up a
+ * locked relay without disturbing the coach's picks. Their contribution to
+ * `loads` is the caller's responsibility, since the caller has to count locked
+ * relays before any optimizing starts.
+ */
 function buildRelayV1Team_(
   event,
   team,
   swimmers,
   loads,
   exceptions,
-  coachNames
+  coachNames,
+  prefilled
 ) {
   if (relayV1IsCoachesRelay_(event.event))
     return buildRelayV1CoachesTeam_(event, team, swimmers, loads, coachNames);
 
+  const kept = prefilled || new Map();
   const isMixed = event.gender === 'Mixed';
   const eligible = swimmers.filter(
     swimmer =>
@@ -1112,8 +1722,15 @@ function buildRelayV1Team_(
   const genderCap = isMixed ? Math.floor(event.legs.length / 2) : Infinity;
   const genderCounts = { M: 0, F: 0 };
   const usedIds = new Set();
-  const legs = event.legs.map(() => null);
+  const legs = event.legs.map((legEvent, legIndex) => {
+    const leg = kept.get(legIndex);
+    if (!leg) return null;
+    usedIds.add(leg.swimmer.id);
+    if (isMixed) genderCounts[leg.swimmer.gender]++;
+    return leg;
+  });
   relayV1LegSelectionOrder_(event.legs.length).forEach(legIndex => {
+    if (legs[legIndex]) return;
     const legEvent = event.legs[legIndex];
     const candidates = eligible
       .filter(
@@ -1243,13 +1860,12 @@ function buildRelayV1CoachesTeam_(event, team, swimmers, loads, coachNames) {
     event.maxRelayCount,
     event.constraints.maxCountedEvents
   );
-  const availableSwimmers = (swimmers || [])
-    .filter(
-      swimmer =>
-        !usedNames.has(relayV1NameKey_(swimmer.name)) &&
-        (!event.countsTowardEventLimit ||
-          (loads.get(swimmer.id) || 0) < maxRelayCount)
-    );
+  const availableSwimmers = (swimmers || []).filter(
+    swimmer =>
+      !usedNames.has(relayV1NameKey_(swimmer.name)) &&
+      (!event.countsTowardEventLimit ||
+        (loads.get(swimmer.id) || 0) < maxRelayCount)
+  );
   const legs = coaches.map(name => ({ coach: name }));
   while (legs.length < event.legs.length && availableSwimmers.length) {
     const legIndex = legs.length;
@@ -1331,49 +1947,97 @@ function buildRelayV1CoachesTeam_(event, team, swimmers, loads, coachNames) {
 }
 
 function readLockedRelayV1Rows_(sheet) {
-  if (
-    sheet.getLastRow() < 2 ||
-    !relayV1SameHeaders_(sheet, RELAY_V1_ASSIGNMENT_HEADERS)
-  )
-    return [];
-  return sheet
-    .getDataRange()
-    .getValues()
-    .slice(1)
-    .filter(row => relayV1Boolean_(row[5]));
+  if (!relayV1SameHeaders_(sheet, RELAY_V1_ASSIGNMENT_HEADERS)) return [];
+  return relayV1ReadDataRows_(sheet).filter(row =>
+    relayV1Boolean_(row[5])
+  );
 }
 
-function relayV1RemoveUnavailableSwimmersFromRows_(rows, swimmers, exceptions) {
-  const unavailableIds = new Set(
-    (swimmers || [])
-      .filter(swimmer => relayV1IsUnavailable_(swimmer, exceptions))
-      .map(swimmer => swimmer.id)
+/**
+ * Blanks any leg whose swimmer is no longer eligible to swim it, for every
+ * reason a swimmer can lose eligibility between meets — not just the
+ * Unavailable list. Locked rows are sanitized too (the caller keeps the lock),
+ * so a stale entry can never survive a refresh just because the coach pinned
+ * the relay.
+ *
+ * Legs with no Leg N ID are left alone: those are hand-typed names and coaches
+ * relay slots, which have no roster row to check against.
+ */
+function relayV1SanitizeAssignmentRows_(
+  rows,
+  swimmers,
+  config,
+  constraints,
+  exceptions
+) {
+  const swimmersById = new Map(
+    (swimmers || []).map(swimmer => [swimmer.id, swimmer])
   );
-  if (!unavailableIds.size) return rows;
-
   const notesColumn = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Notes');
-  return rows.map(row => {
+  let blankedLegs = 0;
+
+  const sanitizedRows = rows.map(row => {
     const sanitized = row.slice();
-    let removed = false;
+    const event = relayV1AssignmentEvent_(sanitized, config);
+    const level = relayV1Level_(sanitized[3]);
+    const gender = relayV1Gender_(sanitized[4]);
+    const gradeRestriction = (event && event.gradeRestriction) || '';
+    const reasons = [];
+
     RELAY_V1_LEG_ID_COLS_0.forEach((idColumn, legIndex) => {
       const id = String(sanitized[idColumn] || '').trim();
-      if (!unavailableIds.has(id)) return;
+      if (!id) return;
+      const swimmer = swimmersById.get(id);
+      const displayName = relayV1RawSwimmerName_(
+        sanitized[RELAY_V1_LEG_NAME_COLS_0[legIndex]]
+      ).trim();
+      const label = (swimmer && swimmer.name) || displayName || id;
+
+      let reason = '';
+      if (!swimmer) {
+        reason = 'no longer on the active roster';
+      } else if (relayV1IsUnavailable_(swimmer, exceptions)) {
+        reason = 'unavailable for this meet';
+      } else if (
+        !relayV1IsAutomaticLevelEligible_(
+          swimmer,
+          level,
+          constraints,
+          exceptions
+        )
+      ) {
+        reason = `no longer ${level}-eligible`;
+      } else if (
+        gender === 'Mixed'
+          ? swimmer.gender !== 'M' && swimmer.gender !== 'F'
+          : swimmer.gender !== gender
+      ) {
+        reason = `no longer matches this relay's gender (${gender})`;
+      } else if (gradeRestriction && swimmer.grade !== gradeRestriction) {
+        reason = `no longer meets the grade ${gradeRestriction} restriction`;
+      }
+      if (!reason) return;
+
       sanitized[idColumn] = '';
       sanitized[RELAY_V1_LEG_NAME_COLS_0[legIndex]] = '';
       sanitized[RELAY_V1_LEG_TIME_COLS_0[legIndex]] = '';
-      removed = true;
+      reasons.push(`${label} removed: ${reason}.`);
+      blankedLegs++;
     });
-    if (removed) {
-      const existingNotes = String(sanitized[notesColumn] || '').trim();
+
+    if (reasons.length) {
       sanitized[notesColumn] = [
-        existingNotes,
-        'Unavailable swimmer removed; select a replacement.',
+        String(sanitized[notesColumn] || '').trim(),
+        ...reasons,
+        'Pick a replacement from the leg dropdown.',
       ]
         .filter(Boolean)
         .join(' ');
     }
     return sanitized;
   });
+
+  return { rows: sanitizedRows, blankedLegs };
 }
 
 function relayV1LegIds_(row) {
@@ -1498,23 +2162,25 @@ function relayV1ScoringWeight_(eventName, level, constraints) {
   return normalizedEvent === '200mixedmedleyrelay' ? 2 : 1;
 }
 
+// Level eligibility for the coach-driven paths (dropdowns, manual edits).
+// Unlike the automatic check this does NOT exclude swimmers marked unavailable:
+// the coach must still be able to pick someone who is out and have it flagged,
+// rather than find them missing from the list with no explanation.
 function relayV1IsManualLevelEligible_(
   swimmer,
   eventLevel,
   constraints,
   exceptions
 ) {
-  return relayV1IsAutomaticLevelEligible_(
-    swimmer,
-    eventLevel,
-    constraints,
-    exceptions
+  return (
+    eventLevel === 'Any' ||
+    relayV1EffectiveMeetLevel_(swimmer, constraints, exceptions) === eventLevel
   );
 }
 
 function relayV1LockUnaffectedRelays_(spreadsheet, selectedSwimmers, plan) {
   const assignments = prepareRelayV1Assignments_(spreadsheet);
-  if (assignments.getLastRow() < 2)
+  if (!relayV1DataRowCount_(assignments))
     return { lockedRelays: 0, unlockedRelays: 0 };
 
   const selectedIds = new Set(
@@ -1529,7 +2195,7 @@ function relayV1LockUnaffectedRelays_(spreadsheet, selectedSwimmers, plan) {
   const jvInVarsity = new Set(
     ((plan && plan.jvInVarsity) || []).map(relayV1NameKey_)
   );
-  const numRows = assignments.getLastRow() - 1;
+  const numRows = relayV1DataRowCount_(assignments);
   const rows = assignments
     .getRange(2, 1, numRows, RELAY_V1_ASSIGNMENT_HEADERS.length)
     .getValues();
@@ -1570,8 +2236,8 @@ function relayV1LockUnaffectedRelays_(spreadsheet, selectedSwimmers, plan) {
 }
 
 function relayV1UnlockAllRelays_(assignments) {
-  if (assignments.getLastRow() < 2) return 0;
-  const rowCount = assignments.getLastRow() - 1;
+  const rowCount = relayV1DataRowCount_(assignments);
+  if (!rowCount) return 0;
   const lockColumn = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Lock') + 1;
   assignments.getRange(2, lockColumn, rowCount, 1).setValue(false);
   return rowCount;
@@ -1721,7 +2387,13 @@ function relayV1SameHeaders_(sheet, headers) {
 function formatRelayV1Config_(sheet) {
   relayV1EnsureConfigLayout_(sheet);
   const headerRow = relayV1ConfigHeaderRow_(sheet);
-  if (!headerRow) return;
+  // relayV1EnsureEventNumberColumn_ should have made this unreachable. Failing
+  // loudly beats the old silent return, which left the Active checkboxes and
+  // Level/Gender dropdowns un-refreshed with no indication why.
+  if (!headerRow)
+    throw new Error(
+      `Could not find the ${RELAY_V1.config} header row (expected row ${RELAY_V1_CONFIG_HEADER_ROW}: ${RELAY_V1_CONFIG_HEADERS.join(', ')}). Run "Set Up Relay Optimizer" to rebuild it.`
+    );
   const firstDataRow = headerRow + 1;
   const numDataRows = Math.max(sheet.getLastRow() - headerRow, 1);
   sheet
@@ -1729,20 +2401,43 @@ function formatRelayV1Config_(sheet) {
     .setBackground('#0b5394')
     .setFontColor('#ffffff')
     .setFontWeight('bold');
+  // Font colour has to be set, not just the background. This block sits inside
+  // an older full-width dark-blue banner whose white font survives a background
+  // change, which renders the settings — and their checkbox glyphs, which draw
+  // in the font colour — white on white and completely invisible.
   sheet
     .getRange(2, 1, RELAY_V1_CONSTRAINTS.length, 1)
     .setBackground('#cfe2f3')
+    .setFontColor('#000000')
     .setFontWeight('bold');
-  sheet.getRange(2, 2, RELAY_V1_CONSTRAINTS.length, 1).setBackground('#ffffff');
+  sheet
+    .getRange(2, 2, RELAY_V1_CONSTRAINTS.length, 1)
+    .setBackground('#ffffff')
+    .setFontColor('#000000')
+    .setFontWeight('normal');
   sheet
     .getRange(headerRow, 1, 1, RELAY_V1_CONFIG_HEADERS.length)
     .setBackground('#1c4587')
     .setFontColor('#ffffff')
     .setFontWeight('bold');
   sheet.setFrozenRows(headerRow);
-  sheet.getRange(firstDataRow, 2, numDataRows, 1).insertCheckboxes();
+  const index = relayV1HeaderIndex_(RELAY_V1_CONFIG_HEADERS);
+  // insertCheckboxes() blanks the values it touches, so preserve each event's
+  // Active setting across the re-format instead of silently deactivating the
+  // whole program.
+  const activeRange = sheet.getRange(
+    firstDataRow,
+    index.Active + 1,
+    numDataRows,
+    1
+  );
+  const activeValues = activeRange
+    .getValues()
+    .map(row => [relayV1Boolean_(row[0])]);
+  activeRange.insertCheckboxes();
+  activeRange.setValues(activeValues);
   sheet
-    .getRange(firstDataRow, 4, numDataRows, 1)
+    .getRange(firstDataRow, index.Level + 1, numDataRows, 1)
     .setDataValidation(
       SpreadsheetApp.newDataValidation()
         .requireValueInList(['JV', 'Varsity', 'Any'])
@@ -1750,7 +2445,7 @@ function formatRelayV1Config_(sheet) {
         .build()
     );
   sheet
-    .getRange(firstDataRow, 5, numDataRows, 1)
+    .getRange(firstDataRow, index.Gender + 1, numDataRows, 1)
     .setDataValidation(
       SpreadsheetApp.newDataValidation()
         .requireValueInList(['F', 'M', 'Mixed'])
@@ -1759,9 +2454,10 @@ function formatRelayV1Config_(sheet) {
     );
   for (let column = 1; column <= RELAY_V1_CONFIG_HEADERS.length; column++)
     sheet.setColumnWidth(column, 125);
-  sheet.setColumnWidth(3, 190);
-  sheet.setColumnWidth(1, 255);
-  sheet.setColumnWidth(2, 150);
+  sheet.setColumnWidth(index.Event + 1, 190);
+  sheet.setColumnWidth(index.Priority + 1, 255);
+  sheet.setColumnWidth(index['Event #'] + 1, 80);
+  sheet.setColumnWidth(index.Active + 1, 90);
   applySquadRowColorsToSheet_(sheet);
 }
 
@@ -1772,9 +2468,19 @@ function formatRelayV1Assignments_(sheet) {
     .setFontColor('#ffffff')
     .setFontWeight('bold');
   sheet.setFrozenRows(1);
-  sheet
-    .getRange(2, 6, Math.max(sheet.getLastRow() - 1, 1), 1)
-    .insertCheckboxes();
+  // insertCheckboxes() blanks the values it touches, and this runs on every
+  // optimize before the locked rows are read — preserve the coach's locks.
+  const lockRange = sheet.getRange(
+    2,
+    RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Lock') + 1,
+    Math.max(relayV1DataRowCount_(sheet), 1),
+    1
+  );
+  const lockValues = lockRange
+    .getValues()
+    .map(row => [relayV1Boolean_(row[0])]);
+  lockRange.insertCheckboxes();
+  lockRange.setValues(lockValues);
   sheet.setColumnWidth(1, 270);
   sheet.setColumnWidth(2, 180);
   RELAY_V1_LEG_NAME_COLS.forEach(column => sheet.setColumnWidth(column, 170));
@@ -1793,33 +2499,118 @@ function formatRelayV1Assignments_(sheet) {
 }
 
 function relayV1Summary_(result) {
-  return `${result.assignedRelays} relay team(s) optimized. ${result.lockedRelays} locked team(s) preserved. ${result.warnings} team(s) need coach review.`;
+  const parts = [
+    `${result.assignedRelays} relay team(s) optimized.`,
+    `${result.lockedRelays} locked team(s) preserved.`,
+  ];
+  if (result.blankedLegs)
+    parts.push(
+      `${result.blankedLegs} leg(s) cleared for swimmers who are no longer eligible.`
+    );
+  parts.push(`${result.warnings} team(s) need coach review.`);
+  return parts.join(' ');
 }
 
-function createCompactRelayPrintSheet() {
+// Appends a titled block of one-line rows under a print sheet table. Used for
+// the violations list and the NOT SWIMMING list, so the sheet the coach carries
+// on deck shows both who is over-entered and who was left out.
+function relayV1AppendPrintBlock_(
+  sheet,
+  startRow,
+  width,
+  title,
+  lines,
+  emptyLine,
+  color
+) {
+  const needed = startRow + lines.length + 1 - sheet.getMaxRows();
+  if (needed > 0) sheet.insertRowsAfter(sheet.getMaxRows(), needed);
+  const banner = sheet.getRange(startRow, 1, 1, width);
+  banner.merge();
+  banner
+    .setValue(lines.length ? `${title} (${lines.length})` : title)
+    .setBackground(lines.length ? color : '#d9ead3')
+    .setFontColor(lines.length ? '#ffffff' : '#000000')
+    .setFontWeight('bold')
+    .setHorizontalAlignment('left');
+  const body = lines.length ? lines : [emptyLine];
+  body.forEach((line, index) => {
+    const range = sheet.getRange(startRow + 1 + index, 1, 1, width);
+    range.merge();
+    range
+      .setValue(line)
+      .setWrap(true)
+      .setVerticalAlignment('middle')
+      .setFontWeight(lines.length ? 'bold' : 'normal');
+  });
+  return startRow + 1 + body.length;
+}
+
+// Reads the swimmer summary this run just rebuilt and turns its Violations
+// column into one printable line per swimmer.
+function relayV1PrintViolationRows_(spreadsheet) {
+  const sheet = spreadsheet.getSheetByName('Relay Swimmer Assignment Summary');
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const values = sheet.getDataRange().getDisplayValues();
+  const index = relayV1HeaderIndex_(values[0]);
+  if (index.Violations === undefined) return [];
+  return values
+    .slice(1)
+    .filter(row => String(row[index.Violations] || '').trim())
+    // Swimmers with no relay at all are listed in their own block below.
+    .filter(
+      row => String(row[index.Violations]).trim() !== 'not entered in any relay'
+    )
+    .map(row => {
+      const who = [row[index.Level], row[index.Gender]]
+        .filter(Boolean)
+        .join(' ');
+      return `${row[index.Swimmer]}${who ? ` (${who})` : ''} — ${row[index.Violations]}`;
+    });
+}
+
+function createCompactRelayPrintSheet(silent) {
   const spreadsheet = SpreadsheetApp.getActive();
   const assignments = spreadsheet.getSheetByName(RELAY_V1.assignments);
-  if (!assignments || assignments.getLastRow() < 2) {
-    relayV1ShowSummaryMessage_(
-      'Run "Optimize Relay Assignments" first — there are no assignments to print.'
-    );
+  if (!assignments || !relayV1DataRowCount_(assignments)) {
+    if (!silent)
+      relayV1ShowSummaryMessage_(
+        'Run "Optimize Relay Assignments" first — there are no assignments to print.'
+      );
     return;
   }
 
-  const sourceValues = assignments.getDataRange().getDisplayValues();
-  const sourceHeaders = sourceValues[0];
+  const sourceHeaders = assignments
+    .getRange(1, 1, 1, RELAY_V1_ASSIGNMENT_HEADERS.length)
+    .getDisplayValues()[0];
+  const sourceValues = [sourceHeaders].concat(
+    relayV1DataRowCount_(assignments)
+      ? assignments
+          .getRange(
+            2,
+            1,
+            relayV1DataRowCount_(assignments),
+            RELAY_V1_ASSIGNMENT_HEADERS.length
+          )
+          .getDisplayValues()
+      : []
+  );
   const index = relayV1HeaderIndex_(sourceHeaders);
   const requiredHeaders = ['Event', 'Team', 'Level', 'Gender', 'Leg 1'];
   const missingHeaders = requiredHeaders.filter(
     header => index[header] === undefined
   );
   if (missingHeaders.length) {
-    relayV1ShowSummaryMessage_(
-      `Relay Assignments is missing: ${missingHeaders.join(', ')}.`
-    );
+    if (!silent)
+      relayV1ShowSummaryMessage_(
+        `Relay Assignments is missing: ${missingHeaders.join(', ')}.`
+      );
     return;
   }
 
+  // Display values carry whatever the coach actually typed, write-ins included.
+  // The Notes column is written by relayV1RefreshAssignmentsSheet_, so the text
+  // beside each row here is the same violation text the assignments sheet shows.
   const outputRows = sourceValues
     .slice(1)
     .filter(row => String(row[index.Event] || '').trim())
@@ -1837,8 +2628,10 @@ function createCompactRelayPrintSheet() {
         row[index.Team],
         [level, gender].filter(Boolean).join(' '),
         swimmers || 'Unassigned',
+        index.Notes === undefined ? '' : String(row[index.Notes] || '').trim(),
       ];
     });
+  const summary = refreshRelaySwimmerSummary_(spreadsheet);
 
   let printSheet = spreadsheet.getSheetByName(RELAY_V1_PRINT_SHEET);
   if (!printSheet) printSheet = spreadsheet.insertSheet(RELAY_V1_PRINT_SHEET);
@@ -1853,7 +2646,7 @@ function createCompactRelayPrintSheet() {
     Session.getScriptTimeZone(),
     'MMMM d, yyyy'
   );
-  const headers = ['Event', 'Team', 'Division', 'Swimmers'];
+  const headers = ['Event', 'Team', 'Division', 'Swimmers', 'Notes / Violations'];
   printSheet.getRange(1, 1, 1, headers.length).merge();
   printSheet
     .getRange(1, 1)
@@ -1888,28 +2681,98 @@ function createCompactRelayPrintSheet() {
   printSheet.setColumnWidth(1, 160);
   printSheet.setColumnWidth(2, 55);
   printSheet.setColumnWidth(3, 95);
-  printSheet.setColumnWidth(4, 580);
+  printSheet.setColumnWidth(4, 420);
+  printSheet.setColumnWidth(5, 300);
   if (outputRows.length) printSheet.setRowHeights(4, outputRows.length, 36);
-  printSheet.getRange(3, 1, Math.max(outputRows.length + 1, 1), headers.length).setBorder(
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    '#b7b7b7',
-    SpreadsheetApp.BorderStyle.SOLID
+  printSheet
+    .getRange(3, 1, Math.max(outputRows.length + 1, 1), headers.length)
+    .setBorder(
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      '#b7b7b7',
+      SpreadsheetApp.BorderStyle.SOLID
+    );
+
+  // One line per swimmer needing attention, not one per occurrence — the coach
+  // wants a list of people to deal with, not a list of cells.
+  const violationLines = [];
+  const unassigned = (summary && summary.unassigned) || [];
+  relayV1PrintViolationRows_(spreadsheet).forEach(line =>
+    violationLines.push(line)
   );
 
-  printSheet.setPageOrientation(SpreadsheetApp.PageOrientation.LANDSCAPE);
-  printSheet.setPaperSize(SpreadsheetApp.PaperSize.LETTER);
-  printSheet.setFitToWidth(true);
-  printSheet.setFitToHeight(false);
-  printSheet.setPrintGridlines(false);
-  spreadsheet.setActiveSheet(printSheet);
-  relayV1ShowSummaryMessage_(
-    `Relay Print Sheet is ready with ${outputRows.length} relay team(s).`
+  let nextRow = outputRows.length + 5;
+  nextRow = relayV1AppendPrintBlock_(
+    printSheet,
+    nextRow,
+    headers.length,
+    'VIOLATIONS',
+    violationLines,
+    'No violations.',
+    '#f4cccc'
   );
+  relayV1AppendPrintBlock_(
+    printSheet,
+    nextRow + 1,
+    headers.length,
+    RELAY_V1_UNASSIGNED_BANNER,
+    unassigned.map(
+      swimmer => `${swimmer.name} — ${swimmer.level} ${swimmer.gender} — 0 relays`
+    ),
+    'All active swimmers are entered in at least one relay.',
+    RELAY_V1_UNAVAILABLE_COLOR
+  );
+
+  applyRelayPrintPageSettings_(printSheet, 'landscape');
+  spreadsheet.setActiveSheet(printSheet);
+  if (!silent)
+    relayV1ShowSummaryMessage_(
+      [
+        `Relay Print Sheet is ready with ${outputRows.length} relay team(s).`,
+        `${violationLines.length} swimmer(s) in violation; ${unassigned.length} not swimming.`,
+      ].join(' ')
+    );
+  return { sheet: printSheet, rowCount: outputRows.length };
+}
+
+function applyRelayPrintPageSettings_(sheet, orientation) {
+  try {
+    const pageOrientation = SpreadsheetApp.PageOrientation;
+    const value =
+      pageOrientation &&
+      pageOrientation[orientation === 'portrait' ? 'PORTRAIT' : 'LANDSCAPE'];
+    if (value && typeof sheet.setPageOrientation === 'function') {
+      sheet.setPageOrientation(value);
+    }
+  } catch (error) {
+    console.log(`Page orientation setting skipped: ${error.message}`);
+  }
+
+  try {
+    const paperSize = SpreadsheetApp.PaperSize;
+    if (
+      paperSize &&
+      paperSize.LETTER &&
+      typeof sheet.setPaperSize === 'function'
+    ) {
+      sheet.setPaperSize(paperSize.LETTER);
+    }
+  } catch (error) {
+    console.log(`Paper size setting skipped: ${error.message}`);
+  }
+
+  try {
+    if (typeof sheet.setFitToWidth === 'function') sheet.setFitToWidth(true);
+    if (typeof sheet.setFitToHeight === 'function') sheet.setFitToHeight(false);
+    if (typeof sheet.setPrintGridlines === 'function')
+      sheet.setPrintGridlines(false);
+  } catch (error) {
+    console.log(`Print scaling setting skipped: ${error.message}`);
+  }
 }
 
 // Adds any relayV1DefaultEvents_() rows not already present in the live
@@ -1980,7 +2843,7 @@ function relayV1EventKey_(event, level, gender) {
 function buildRelaySwimmerSummary() {
   const spreadsheet = SpreadsheetApp.getActive();
   const assignments = spreadsheet.getSheetByName(RELAY_V1.assignments);
-  if (!assignments || assignments.getLastRow() < 2) {
+  if (!assignments || !relayV1DataRowCount_(assignments)) {
     relayV1ShowSummaryMessage_(
       'Run "Optimize Relay Assignments" first — there are no assignments yet.'
     );
@@ -1990,6 +2853,137 @@ function buildRelaySwimmerSummary() {
   relayV1ShowSummaryMessage_(
     `Swimmer Assignment Summary refreshed: ${result.swimmerCount} swimmer(s) with at least one relay assignment.`
   );
+}
+
+function refreshRelayNamesAndPrintOutputs() {
+  const spreadsheet = SpreadsheetApp.getActive();
+  const nameResult = refreshRelayNamesFromRoster_(spreadsheet);
+  if (!nameResult.ok) {
+    relayV1ShowSummaryMessage_(
+      'Relay name refresh could not find an active Relay Assignments sheet.'
+    );
+    return nameResult;
+  }
+
+  let summary = { ok: false, swimmerCount: 0 };
+  if (
+    relayV1SameHeaders_(
+      spreadsheet.getSheetByName(RELAY_V1.assignments),
+      RELAY_V1_ASSIGNMENT_HEADERS
+    )
+  ) {
+    summary = refreshRelaySwimmerSummary_(spreadsheet);
+  }
+
+  createCompactRelayPrintSheet();
+  generateRelayEntryCards();
+
+  const ambiguous = nameResult.ambiguousSheets || [];
+  const warnings = [
+    nameResult.unresolvedIds
+      ? `${nameResult.unresolvedIds} unresolved relay leg reference(s)`
+      : '',
+    nameResult.fallbackCells
+      ? `${nameResult.fallbackCells} legacy name-only relay cell(s)`
+      : '',
+    ambiguous.length ? `History not rewritten on: ${ambiguous.join(', ')}` : '',
+  ].filter(Boolean);
+  relayV1ShowSummaryMessage_(
+    [
+      `Relay names refreshed: ${nameResult.changedCells || 0} cell(s).`,
+      `Summary: ${summary.swimmerCount || 0} swimmer(s).`,
+      nameResult.validationRefreshed
+        ? 'Relay dropdowns refreshed.'
+        : 'Relay dropdowns were not rebuilt for the legacy sheet format.',
+      warnings.length ? `Warnings: ${warnings.join('; ')}` : '',
+      'Relay Print Sheet and Relay Entry Cards were generated.',
+    ]
+      .filter(Boolean)
+      .join('\n')
+  );
+  return { nameResult, summary };
+}
+
+function generateRelayPdfs() {
+  let cardsResult = null;
+  try {
+    const spreadsheet = SpreadsheetApp.getActive();
+    const nameResult = refreshRelayNamesFromRoster_(spreadsheet);
+    if (!nameResult.ok) {
+      relayV1ShowSummaryMessage_(
+        'Relay PDFs could not be generated because Relay Assignments is missing or uses an unsupported layout.'
+      );
+      return;
+    }
+
+    const printResult = createCompactRelayPrintSheet(true);
+    if (!printResult) return;
+    cardsResult = generateRelayEntryCards(true);
+    if (!cardsResult) return;
+    SpreadsheetApp.flush();
+
+    const stamp = Utilities.formatDate(
+      new Date(),
+      Session.getScriptTimeZone(),
+      'yyyy-MM-dd_HHmm'
+    );
+    const assignmentPdf = exportRelayPdfFile_(
+      `Relay Assignments - ${stamp}.pdf`,
+      `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+        spreadsheet.getId()
+      )}/export?format=pdf&gid=${printResult.sheet.getSheetId()}&size=letter&portrait=false&fitw=true&sheetnames=false&printtitle=false&pagenumbers=false&gridlines=false&fzr=false&horizontal_alignment=CENTER&top_margin=0.25&bottom_margin=0.25&left_margin=0.25&right_margin=0.25`
+    );
+    const cardsPdf = exportRelayPdfFile_(
+      `Relay Entry Cards - ${stamp}.pdf`,
+      `https://docs.google.com/document/d/${encodeURIComponent(
+        cardsResult.docId
+      )}/export?format=pdf`
+    );
+
+    relayV1ShowSummaryMessage_(
+      [
+        `Created ${printResult.rowCount} relay assignment row(s).`,
+        `Assignments PDF: ${assignmentPdf.url}`,
+        `Entry Cards PDF: ${cardsPdf.url}`,
+        nameResult.unresolvedIds
+          ? `Warning: ${nameResult.unresolvedIds} relay leg reference(s) were not found in Swimmers.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    );
+    return { assignmentPdf, cardsPdf };
+  } catch (error) {
+    console.error('Relay PDF generation failed:', error);
+    const docLink =
+      cardsResult && cardsResult.url
+        ? `\n\nFormatted entry-cards Doc: ${cardsResult.url}`
+        : '';
+    relayV1ShowSummaryMessage_(
+      `Relay PDF generation failed: ${error.message}.${docLink}\n\nThe relay assignments and formatted Doc are not changed by this export failure.`
+    );
+  }
+}
+
+function exportRelayPdfFile_(fileName, exportUrl) {
+  const response = UrlFetchApp.fetch(exportUrl, {
+    headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` },
+    muteHttpExceptions: true,
+  });
+  const status = response.getResponseCode();
+  if (status < 200 || status >= 300) {
+    throw new Error(`PDF export failed with HTTP ${status}.`);
+  }
+  const file = getRelayOutputFolder_().createFile(
+    response.getBlob().setName(fileName)
+  );
+  return { id: file.getId(), name: file.getName(), url: file.getUrl() };
+}
+
+function getRelayOutputFolder_() {
+  const folderName = 'MVHS Relay Outputs';
+  const folders = DriveApp.getFoldersByName(folderName);
+  return folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
 }
 
 function relayV1ShowSummaryMessage_(message) {
@@ -2002,7 +2996,7 @@ function relayV1ShowSummaryMessage_(message) {
 
 function refreshRelaySwimmerSummary_(spreadsheet) {
   const assignments = spreadsheet.getSheetByName(RELAY_V1.assignments);
-  if (!assignments || assignments.getLastRow() < 2) {
+  if (!assignments || !relayV1DataRowCount_(assignments)) {
     return { ok: false, swimmerCount: 0 };
   }
 
@@ -2022,7 +3016,7 @@ function refreshRelaySwimmerSummary_(spreadsheet) {
     .getRange(
       2,
       1,
-      assignments.getLastRow() - 1,
+      relayV1DataRowCount_(assignments),
       RELAY_V1_ASSIGNMENT_HEADERS.length
     )
     .getValues();
@@ -2035,35 +3029,61 @@ function refreshRelaySwimmerSummary_(spreadsheet) {
     exceptions
   );
 
+  // Keyed on the Leg N ID when there is one and on the normalized name when
+  // there is not, so a coach's write-in shows up here instead of silently
+  // weighing nothing against the event limit.
   const bySwimmer = new Map();
+  const unavailableSwimmers = readRelayV1Swimmers_(spreadsheet).filter(swimmer =>
+    relayV1IsUnavailable_(swimmer, exceptions)
+  );
+  const unavailableById = new Map(
+    unavailableSwimmers.map(swimmer => [swimmer.id, swimmer])
+  );
   rows.forEach(row => {
     const eventLabel = `${row[1]} (${row[3]}/${row[4]})`;
     const assignmentEvent = relayV1AssignmentEvent_(row, config);
     const countsTowardEventLimit = assignmentEvent
       ? assignmentEvent.countsTowardEventLimit
       : relayV1CountsTowardEventLimit_(row[1], constraints);
-    RELAY_V1_LEG_ID_COLS_0.forEach((column, legIndex) => {
-      const id = String(row[column] || '').trim();
-      if (!id) return;
-      const swimmer = swimmersById.get(id);
-      if (!bySwimmer.has(id)) {
-        bySwimmer.set(id, {
-          name: swimmer ? swimmer.name : String(row[column + 1] || '').trim(),
+    const isCoachesRelay = relayV1IsCoachesRelay_(row[1]);
+    RELAY_V1_LEG_NAME_COLS_0.forEach((nameColumn, legIndex) => {
+      const display = String(row[nameColumn] || '').trim();
+      if (!display) return;
+      const raw = relayV1RawSwimmerName_(display).trim();
+      const id = String(row[RELAY_V1_LEG_ID_COLS_0[legIndex]] || '').trim();
+      const swimmer = swimmersById.get(id) || unavailableById.get(id) || null;
+      const key = id || `name:${relayV1NameKey_(raw)}`;
+      if (!bySwimmer.has(key)) {
+        bySwimmer.set(key, {
+          name: swimmer ? swimmer.name : raw,
           level: swimmer ? swimmer.level : '',
           gender: swimmer ? swimmer.gender : '',
           countedEvents: 0,
           events: [],
+          writeIn: !swimmer && !isCoachesRelay,
+          unavailable: !!swimmer && unavailableById.has(swimmer.id),
         });
       }
-      const entry = bySwimmer.get(id);
-      if (countsTowardEventLimit) entry.countedEvents++;
+      const entry = bySwimmer.get(key);
+      if (countsTowardEventLimit && !isCoachesRelay) entry.countedEvents++;
       entry.events.push(`${eventLabel} - Leg ${legIndex + 1}`);
     });
   });
+  const unassigned = relayV1UnassignedSwimmers_(spreadsheet, rows);
 
-  const summarySheetName = 'Swimmer Assignment Summary';
+  const summarySheetName = 'Relay Swimmer Assignment Summary';
   let sheet = spreadsheet.getSheetByName(summarySheetName);
-  if (!sheet) sheet = spreadsheet.insertSheet(summarySheetName);
+  if (!sheet) {
+    // Migrate the pre-Standard-Meet name if present, so history isn't
+    // orphaned under a name this function no longer writes to.
+    const legacy = spreadsheet.getSheetByName('Swimmer Assignment Summary');
+    if (legacy) {
+      legacy.setName(summarySheetName);
+      sheet = legacy;
+    } else {
+      sheet = spreadsheet.insertSheet(summarySheetName);
+    }
+  }
   sheet.clear();
 
   const headers = [
@@ -2072,18 +3092,43 @@ function refreshRelaySwimmerSummary_(spreadsheet) {
     'Gender',
     '# Counted Events',
     '# Relay Entries',
+    'Violations',
     'Relay Events',
   ];
-  const outputRows = Array.from(bySwimmer.values())
-    .sort((left, right) => left.name.localeCompare(right.name))
+  const entered = Array.from(bySwimmer.values()).sort((left, right) =>
+    left.name.localeCompare(right.name)
+  );
+  const violationsFor_ = entry => {
+    const reasons = [];
+    if (entry.unavailable) reasons.push('marked unavailable for this meet');
+    if (entry.writeIn) reasons.push('write-in — not on the roster');
+    if (entry.countedEvents > constraints.maxCountedEvents)
+      reasons.push(
+        `${entry.countedEvents} counted events (max ${constraints.maxCountedEvents})`
+      );
+    return reasons.join('; ');
+  };
+  const outputRows = entered
     .map(entry => [
       entry.name,
       entry.level,
       entry.gender,
       entry.countedEvents,
       entry.events.length,
+      violationsFor_(entry),
       entry.events.join(' | '),
-    ]);
+    ])
+    .concat(
+      unassigned.map(swimmer => [
+        swimmer.name,
+        swimmer.level,
+        swimmer.gender,
+        0,
+        0,
+        'not entered in any relay',
+        '',
+      ])
+    );
 
   sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   if (outputRows.length) {
@@ -2098,18 +3143,24 @@ function refreshRelaySwimmerSummary_(spreadsheet) {
     .setFontWeight('bold');
   sheet.setFrozenRows(1);
   sheet.setColumnWidth(1, 200);
-  sheet.setColumnWidth(6, 500);
+  sheet.setColumnWidth(6, 300);
+  sheet.setColumnWidth(7, 500);
   if (outputRows.length) {
-    sheet
-      .getRange(2, 4, outputRows.length, 1)
-      .setBackgrounds(
-        outputRows.map(row => [
-          relayV1LoadColor_(row[3], constraints.maxCountedEvents),
+    sheet.getRange(2, 4, outputRows.length, 1).setBackgrounds(
+      entered
+        .map(entry => [
+          entry.unavailable
+            ? RELAY_V1_UNAVAILABLE_COLOR
+            : relayV1LoadColor_(
+                entry.countedEvents,
+                constraints.maxCountedEvents
+              ),
         ])
-      );
+        .concat(unassigned.map(() => ['#ffffff']))
+    );
   }
   applySquadRowColorsToSheet_(sheet);
-  return { ok: true, swimmerCount: outputRows.length };
+  return { ok: true, swimmerCount: outputRows.length, unassigned };
 }
 
 function relayV1NormalizeMedleyDisplayRows_(
@@ -2127,7 +3178,9 @@ function relayV1NormalizeMedleyDisplayRows_(
       event,
     ])
   );
-  const notesColumn = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Notes');
+  // Notes deliberately untouched: relayV1RefreshAssignmentsSheet_ owns that
+  // column now. This used to rewrite it, which stripped any coach text that
+  // happened to follow a "Stroke order:" prefix.
   const validationUpdates = [];
   let changed = false;
 
@@ -2168,16 +3221,6 @@ function relayV1NormalizeMedleyDisplayRows_(
       }
     });
 
-    const existingNote = String(row[notesColumn] || '')
-      .replace(/^Stroke order:[^.]*\.\s*/, '')
-      .trim();
-    const note = [relayV1MedleyStrokeGuide_(event), existingNote]
-      .filter(Boolean)
-      .join(' ');
-    if (row[notesColumn] !== note) {
-      row[notesColumn] = note;
-      changed = true;
-    }
   });
 
   if (!changed) return;
@@ -2190,9 +3233,6 @@ function relayV1NormalizeMedleyDisplayRows_(
       .getRange(2, column + 1, rows.length, 1)
       .setValues(rows.map(row => [row[column]]));
   });
-  sheet
-    .getRange(2, notesColumn + 1, rows.length, 1)
-    .setValues(rows.map(row => [row[notesColumn]]));
   SpreadsheetApp.flush();
   validationUpdates.forEach(update => {
     relayV1ApplyMedleyLegValidation_(
@@ -2262,10 +3302,10 @@ function relayV1CoachRelayDropdownNames_(
   const names = (coachNames || [])
     .map(coachName => relayV1LegDisplayName_(event, legIndex, coachName))
     .concat(
-    (swimmers || []).map(swimmer =>
-      relayV1LegDisplayName_(event, legIndex, swimmer.name)
-    )
-  );
+      (swimmers || []).map(swimmer =>
+        relayV1LegDisplayName_(event, legIndex, swimmer.name)
+      )
+    );
   return Array.from(new Set(names.filter(Boolean))).sort((left, right) =>
     left.localeCompare(right)
   );
@@ -2343,10 +3383,26 @@ function applyRelayV1LegDropdowns_(
         namesByGroup.set(key, names);
       }
       const names = namesByGroup.get(key);
-      const rule = names.length
+      const currentValue = String(row[column - 1] || '').trim();
+      // Keep whatever is already in the cell as a choice so an existing pick
+      // never renders as invalid, and allow invalid input so a coach can type a
+      // name that is not on the roster at all. The rules are guidelines: a
+      // write-in is accepted and reported, never rejected.
+      // Historical note: this used to widen the list only for legs with no
+      // Leg N ID, with allowInvalid false. An ID-bearing leg that was not in the
+      // eligible list was left out so the cell was flagged — but Sheets refused
+      // the coach's typed replacement outright, which is the behaviour this
+      // replaces. Stale entries are now surfaced in Notes instead.
+      const choices =
+        currentValue && !names.includes(currentValue)
+          ? [...names, currentValue].sort((left, right) =>
+              left.localeCompare(right)
+            )
+          : names;
+      const rule = choices.length
         ? SpreadsheetApp.newDataValidation()
-            .requireValueInList(names)
-            .setAllowInvalid(false)
+            .requireValueInList(choices)
+            .setAllowInvalid(true)
             .build()
         : null;
       const cell = sheet.getRange(sheetRow, column);
@@ -2388,13 +3444,115 @@ function relayV1EligibleRelayDropdownNames_(
   ).sort((left, right) => left.localeCompare(right));
 }
 
+// ===== NOT SWIMMING block =====
+
+const RELAY_V1_UNAVAILABLE_COLOR = '#ff1493';
+const RELAY_V1_UNASSIGNED_BANNER = 'NOT SWIMMING — no relays assigned';
+
+// The assignments grid is followed by a blank spacer row and the NOT SWIMMING
+// block, so getLastRow() overshoots the real data. Every read of the grid must
+// go through this instead: it counts only the leading rows that carry a Relay
+// ID.
+function relayV1DataRowCount_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  let count = 0;
+  while (count < ids.length && String(ids[count][0] || '').trim()) count++;
+  return count;
+}
+
+function relayV1ReadDataRows_(sheet) {
+  const numRows = relayV1DataRowCount_(sheet);
+  if (!numRows) return [];
+  return sheet
+    .getRange(2, 1, numRows, RELAY_V1_ASSIGNMENT_HEADERS.length)
+    .getValues();
+}
+
+// Active, available swimmers who did not land on a single relay. Matches by
+// Swimmer ID and by name, so a coach's write-in counts as being entered.
+function relayV1UnassignedSwimmers_(spreadsheet, rows) {
+  const configSheet = spreadsheet.getSheetByName(RELAY_V1.config);
+  const exceptions = configSheet ? relayV1ReadExceptions_(configSheet) : null;
+  const entered = new Set();
+  (rows || []).forEach(row => {
+    RELAY_V1_LEG_NAME_COLS_0.forEach((nameColumn, legIndex) => {
+      const id = String(row[RELAY_V1_LEG_ID_COLS_0[legIndex]] || '').trim();
+      if (id) entered.add(id);
+      const raw = relayV1RawSwimmerName_(row[nameColumn]).trim();
+      if (raw) entered.add(`name:${relayV1NameKey_(raw)}`);
+    });
+  });
+  return readRelayV1Swimmers_(spreadsheet)
+    .filter(
+      swimmer =>
+        !entered.has(swimmer.id) &&
+        !entered.has(`name:${relayV1NameKey_(swimmer.name)}`) &&
+        !relayV1IsUnavailable_(swimmer, exceptions)
+    )
+    .sort((left, right) => left.name.localeCompare(right.name));
+}
+
+// Clears the spacer row and everything under it. Call before rewriting the
+// grid so a shorter lineup cannot leave a stale block stranded below it.
+function relayV1ClearUnassignedBlock_(sheet) {
+  const firstBlockRow = relayV1DataRowCount_(sheet) + 2;
+  const lastRow = sheet.getLastRow();
+  if (lastRow < firstBlockRow) return;
+  const range = sheet.getRange(
+    firstBlockRow,
+    1,
+    lastRow - firstBlockRow + 1,
+    Math.max(sheet.getLastColumn(), 1)
+  );
+  // clear() does not unmerge. Without this, a run with fewer unassigned
+  // swimmers leaves merged bands behind and the next merge() lands wrong.
+  range.breakApart();
+  range.clear();
+}
+
+function relayV1WriteUnassignedBlock_(sheet, unassigned) {
+  relayV1ClearUnassignedBlock_(sheet);
+  const width = RELAY_V1_ASSIGNMENT_HEADERS.length;
+  const startRow = relayV1DataRowCount_(sheet) + 3;
+  const needed = startRow + unassigned.length + 1 - sheet.getMaxRows();
+  if (needed > 0) sheet.insertRowsAfter(sheet.getMaxRows(), needed);
+
+  const banner = sheet.getRange(startRow, 1, 1, width);
+  banner.merge();
+  banner
+    .setValue(
+      unassigned.length
+        ? `${RELAY_V1_UNASSIGNED_BANNER} (${unassigned.length})`
+        : RELAY_V1_UNASSIGNED_BANNER
+    )
+    .setBackground(unassigned.length ? RELAY_V1_UNAVAILABLE_COLOR : '#d9ead3')
+    .setFontColor(unassigned.length ? '#ffffff' : '#000000')
+    .setFontWeight('bold')
+    .setHorizontalAlignment('left');
+
+  const lines = unassigned.length
+    ? unassigned.map(
+        swimmer => `${swimmer.name} — ${swimmer.level} ${swimmer.gender} — 0 relays`
+      )
+    : ['All active swimmers are entered in at least one relay.'];
+  lines.forEach((line, index) => {
+    const range = sheet.getRange(startRow + 1 + index, 1, 1, width);
+    range.merge();
+    range
+      .setValue(line)
+      .setFontWeight(unassigned.length ? 'bold' : 'normal')
+      .setBackground('#ffffff');
+  });
+}
+
 // Recomputes Predicted Time and Relay Loads, and highlights violations, for
 // every row currently on the sheet. Safe to call after either a full
 // auto-optimize or a single manual dropdown edit.
 function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return { ok: false, swimmerCount: 0 };
-  const numRows = lastRow - 1;
+  const numRows = relayV1DataRowCount_(sheet);
+  if (!numRows) return { ok: false, swimmerCount: 0 };
   const range = sheet.getRange(
     2,
     1,
@@ -2402,6 +3560,17 @@ function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
     RELAY_V1_ASSIGNMENT_HEADERS.length
   );
   const rows = range.getValues();
+  // Snapshot of the coach's assignments. Nothing below may change who is
+  // swimming: the re-evaluate action recomputes derived columns only. Leg
+  // names are compared by swimmer identity rather than by exact text, so the
+  // medley "Back: "/"Fly: " prefixing below is still allowed to normalize the
+  // display while a genuine reassignment is caught and undone. Only
+  // optimizeRelayAssignments_ reassigns swimmers.
+  const lockColumn0 = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Lock');
+  const frozenNames = rows.map(row =>
+    RELAY_V1_LEG_NAME_COLS_0.map(column => row[column])
+  );
+  const frozenLocks = rows.map(row => row[lockColumn0]);
 
   const configSheet = spreadsheet.getSheetByName(RELAY_V1.config)
     ? prepareRelayV1Config_(spreadsheet)
@@ -2439,6 +3608,21 @@ function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
     });
   });
 
+  const exceptions = configSheet ? relayV1ReadExceptions_(configSheet) : null;
+  const swimmersById = new Map(
+    readRelayV1Swimmers_(spreadsheet).map(swimmer => [swimmer.id, swimmer])
+  );
+  // Key on the Leg N ID when there is one, on the normalized name when there
+  // is not. Counting by ID alone made a hand-typed swimmer weigh nothing, so a
+  // coach could push someone past the limit and see no warning at all.
+  const legKey_ = (row, legIndex) => {
+    const id = String(row[RELAY_V1_LEG_ID_COLS_0[legIndex]] || '').trim();
+    if (id) return id;
+    const raw = relayV1RawSwimmerName_(
+      row[RELAY_V1_LEG_NAME_COLS_0[legIndex]]
+    ).trim();
+    return raw ? `name:${relayV1NameKey_(raw)}` : '';
+  };
   const countById = new Map();
   rows.forEach(row => {
     const key = `${String(row[1] || '').trim()}|${relayV1Level_(row[3])}|${relayV1Gender_(row[4])}`;
@@ -2446,9 +3630,11 @@ function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
       ? countsTowardEventLimitByKey.get(key)
       : relayV1CountsTowardEventLimit_(row[1], constraints);
     if (!countsTowardEventLimit) return;
-    RELAY_V1_LEG_ID_COLS_0.forEach(column => {
-      const id = String(row[column] || '').trim();
-      if (id) countById.set(id, (countById.get(id) || 0) + 1);
+    if (relayV1IsCoachesRelay_(row[1])) return;
+    RELAY_V1_LEG_NAME_COLS_0.forEach((column, legIndex) => {
+      const legIdentity = legKey_(row, legIndex);
+      if (legIdentity)
+        countById.set(legIdentity, (countById.get(legIdentity) || 0) + 1);
     });
   });
 
@@ -2465,13 +3651,6 @@ function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
         if (rawName)
           row[column] = relayV1LegDisplayName_(eventConfig, legIndex, rawName);
       });
-      const notesColumn = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Notes');
-      const existingNote = String(row[notesColumn] || '')
-        .replace(/^Stroke order:[^.]*\.\s*/, '')
-        .trim();
-      row[notesColumn] = [relayV1MedleyStrokeGuide_(eventConfig), existingNote]
-        .filter(Boolean)
-        .join(' ');
     }
     // Unused leg slots (events with fewer than RELAY_V1_MAX_LEGS legs) are
     // always blank by design and must not count as "missing".
@@ -2511,14 +3690,17 @@ function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
       ? countsTowardEventLimitByKey.get(key)
       : relayV1CountsTowardEventLimit_(row[1], constraints);
     const isCoachesRelay = relayV1IsCoachesRelay_(row[1]);
+    const legKeys = RELAY_V1_LEG_NAME_COLS_0.map((column, legIndex) =>
+      legKey_(row, legIndex)
+    );
     row[RELAY_V1_RELAY_LOADS_COL_0] = names
       .map((name, index) =>
         name
           ? isCoachesRelay && !ids[index]
             ? `${name}: exempt`
             : countsTowardEventLimit
-            ? `${name}: ${countById.get(ids[index]) || 1}/${constraints.maxCountedEvents}`
-            : `${name}: exempt`
+              ? `${name}: ${countById.get(legKeys[index]) || 1}/${constraints.maxCountedEvents}`
+              : `${name}: exempt`
           : null
       )
       .filter(Boolean)
@@ -2527,32 +3709,98 @@ function relayV1RefreshAssignmentsSheet_(spreadsheet, sheet) {
     const maxAllowed = countsTowardEventLimit
       ? constraints.maxCountedEvents
       : Infinity;
+    const rowIssues = [];
     RELAY_V1_LEG_NAME_COLS_0.forEach((column, legIndex) => {
       const name = names[legIndex];
       if (!name) return;
+      const legIdentity = legKeys[legIndex];
+      const swimmer = swimmersById.get(ids[legIndex]);
+      const rawName = relayV1RawSwimmerName_(name).trim();
+      const isCoachName = coachNameKeys.has(relayV1NameKey_(rawName));
+      const writeIn = !swimmer && !isCoachName;
+      const unavailable =
+        !!swimmer && relayV1IsUnavailable_(swimmer, exceptions);
       const duplicateInRow =
-        ids[legIndex] &&
-        ids.filter(id => id && id === ids[legIndex]).length > 1;
-      const overCap =
-        ids[legIndex] && (countById.get(ids[legIndex]) || 0) > maxAllowed;
-      const load = countById.get(ids[legIndex]) || 0;
-      if (duplicateInRow || overCap)
+        legIdentity &&
+        legKeys.filter(key => key && key === legIdentity).length > 1;
+      const load = countById.get(legIdentity) || 0;
+      const overCap = load > maxAllowed;
+
+      if (unavailable) {
+        // Entered while marked unavailable — the one thing the coach has to
+        // resolve before the meet, so it outranks every other colour.
+        backgrounds[rowIndex][legIndex] = RELAY_V1_UNAVAILABLE_COLOR;
+        rowIssues.push(`${rawName}: marked unavailable for this meet.`);
+      } else if (duplicateInRow || overCap) {
         backgrounds[rowIndex][legIndex] = '#f4cccc';
-      else
+      } else {
         backgrounds[rowIndex][legIndex] = relayV1LoadColor_(
           countsTowardEventLimit ? load : 0,
           constraints.maxCountedEvents
         );
+      }
+      if (duplicateInRow)
+        rowIssues.push(`${rawName}: entered twice in this relay.`);
+      if (overCap)
+        rowIssues.push(
+          `${rawName}: ${load} counted events (max ${constraints.maxCountedEvents}).`
+        );
+      if (writeIn)
+        rowIssues.push(
+          `${rawName}: write-in — not on the roster, no seed time.`
+        );
     });
+    // Notes is composed from scratch every run, never appended to. Appending
+    // would restate the same violation on each re-evaluate until the cell was
+    // unreadable, and the coach re-evaluates often.
+    const notesColumn = RELAY_V1_ASSIGNMENT_HEADERS.indexOf('Notes');
+    row[notesColumn] = [
+      eventConfig && relayV1IsMedleyRelay_(eventConfig.event)
+        ? relayV1MedleyStrokeGuide_(eventConfig)
+        : '',
+    ]
+      .concat(rowIssues)
+      .concat(
+        missingLegs
+          ? [
+              missingLegs === legCount
+                ? 'Unassigned.'
+                : `${missingLegs} leg(s) still open.`,
+            ]
+          : []
+      )
+      .filter(Boolean)
+      .join(' ');
   });
 
+  // Enforce the guarantee rather than assume it: a bug above that reassigned a
+  // swimmer would be silent and unrecoverable, so any leg whose occupant
+  // changed identity is restored, and Lock is restored outright.
+  rows.forEach((row, rowIndex) => {
+    RELAY_V1_LEG_NAME_COLS_0.forEach((column, legIndex) => {
+      const before = frozenNames[rowIndex][legIndex];
+      const sameSwimmer =
+        relayV1NameKey_(relayV1RawSwimmerName_(row[column])) ===
+        relayV1NameKey_(relayV1RawSwimmerName_(before));
+      if (!sameSwimmer) row[column] = before;
+    });
+    row[lockColumn0] = frozenLocks[rowIndex];
+  });
   range.setValues(rows);
   RELAY_V1_LEG_NAME_COLS_0.forEach((column, legIndex) => {
     const columnBackgrounds = backgrounds.map(rowBackgrounds => [
       rowBackgrounds[legIndex],
     ]);
-    sheet.getRange(2, column + 1, numRows, 1).setBackgrounds(columnBackgrounds);
+    sheet
+      .getRange(2, column + 1, numRows, 1)
+      .setBackgrounds(columnBackgrounds)
+      .setFontColors(
+        columnBackgrounds.map(([color]) => [
+          color === RELAY_V1_UNAVAILABLE_COLOR ? '#ffffff' : '#000000',
+        ])
+      );
   });
+  relayV1WriteUnassignedBlock_(sheet, relayV1UnassignedSwimmers_(spreadsheet, rows));
   return refreshRelaySwimmerSummary_(spreadsheet);
 }
 
@@ -2636,9 +3884,8 @@ function handleRelayAssignmentEdit_(event) {
       candidate => candidate.name === rawName
     );
     if (!coachRelaySwimmer) {
-      SpreadsheetApp.getUi().alert(
-        `"${rawName}" is not a configured coach or an active swimmer.`
-      );
+      // Not a configured coach and not on the roster: keep it as a write-in.
+      // No ID and no time, and the refresh reports it.
       sheet.getRange(row, idColumn).setValue('');
       sheet.getRange(row, timeColumn).setValue('');
       relayV1RefreshAssignmentsSheet_(spreadsheet, sheet);
@@ -2686,9 +3933,10 @@ function handleRelayAssignmentEdit_(event) {
       (!gradeRestriction || candidate.grade === gradeRestriction)
   );
   if (!swimmer) {
-    SpreadsheetApp.getUi().alert(
-      `"${rawName}" is not an eligible ${level} ${gender} swimmer.`
-    );
+    // The name stays exactly as typed. A coach write-in ("Big Bird") or an
+    // ineligible pick is kept with a blank ID and no predicted time, and
+    // relayV1RefreshAssignmentsSheet_ colors it and lists it in Notes. The
+    // rules are guidelines — this used to raise a modal and wipe the cell.
     sheet.getRange(row, idColumn).setValue('');
     sheet.getRange(row, timeColumn).setValue('');
     relayV1RefreshAssignmentsSheet_(spreadsheet, sheet);

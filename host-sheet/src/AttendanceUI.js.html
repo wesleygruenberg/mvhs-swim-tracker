@@ -3,191 +3,305 @@
     const dateEl = document.getElementById('date');
     const listEl = document.getElementById('list');
     const saveBtn = document.getElementById('saveBtn');
+    const markPresentBtn = document.getElementById('markPresentBtn');
     const toastEl = document.getElementById('toast');
+    const unsavedEl = document.getElementById('unsaved');
     const squadFilterEl = document.getElementById('squadFilter');
-
-    // Stateful copy so we can save without re-reading DOM
-    let state = { date: dateEl.value, roster: [], squadFilter: 'All' };
+    const dashboardStartEl = document.getElementById('dashboardStart');
+    const dashboardEndEl = document.getElementById('dashboardEnd');
+    const dashboardContentEl = document.getElementById('dashboardContent');
+    const dashboardSquadFilterEl = document.getElementById(
+      'dashboardSquadFilter'
+    );
+    const refreshDashboardBtn = document.getElementById('refreshDashboardBtn');
+    const entryState = AttendanceEntryState.create(dateEl.value);
+    let squadFilter = 'All';
+    let dashboardSquadFilter = 'All';
+    let dashboardRequestId = 0;
 
     function visibleRoster() {
-      return state.squadFilter === 'All'
-        ? state.roster
-        : state.roster.filter(r => r.level === state.squadFilter);
+      return squadFilter === 'All'
+        ? entryState.roster
+        : entryState.roster.filter(swimmer => swimmer.level === squadFilter);
     }
 
-    function showToast(msg) {
-      toastEl.textContent = msg;
+    function showToast(message) {
+      toastEl.textContent = message;
       toastEl.style.display = 'block';
-      setTimeout(() => (toastEl.style.display = 'none'), 1400);
+      setTimeout(() => (toastEl.style.display = 'none'), 1800);
     }
 
-    function load(dateStr) {
+    function load(date) {
+      const token = AttendanceEntryState.beginLoad(entryState, date);
+      renderUnsaved();
       google.script.run
-        .withSuccessHandler(render)
-        .withFailureHandler(err => showToast('Load failed'))
-        .api_getRosterAndAttendance(dateStr);
+        .withSuccessHandler(payload => {
+          if (!AttendanceEntryState.applyLoad(entryState, token, payload))
+            return;
+          renderList();
+          renderUnsaved();
+        })
+        .withFailureHandler(() => {
+          if (token.id === entryState.latestLoadId) showToast('Load failed');
+        })
+        .api_getRosterAndAttendance(date);
     }
 
-    function render(payload) {
-      state.date = payload.date;
-      state.roster = payload.roster.slice(); // copy
-      renderList();
-      showToast('Loaded');
-    }
-
-    function genderLabel(g) {
-      return g === 'M' ? 'Male' : g === 'F' ? 'Female' : g;
+    function genderLabel(gender) {
+      return gender === 'M' ? 'Male' : gender === 'F' ? 'Female' : 'Unassigned';
     }
 
     function renderList() {
       listEl.innerHTML = '';
-
       const items = visibleRoster();
       if (!items.length) {
-        const empty = document.createElement('div');
-        empty.className = 'empty';
-        empty.textContent = 'No swimmers in this group.';
-        listEl.appendChild(empty);
+        listEl.innerHTML =
+          '<div class="empty">No swimmers in this group.</div>';
         return;
       }
 
-      // We already get sorted order from server (Varsity → JV, M → F, name asc).
-      // Show a bold squad header (Varsity/JV) and a lighter Male/Female sub-header.
       let lastLevel = '';
       let lastGender = '';
-      items.forEach((r, i) => {
-        if (r.level !== lastLevel) {
-          const lt = document.createElement('div');
-          lt.className = 'levelTitle';
-          lt.textContent = r.level;
-          listEl.appendChild(lt);
-          lastLevel = r.level;
-          lastGender = ''; // force gender sub-header under the new squad
+      items.forEach(swimmer => {
+        if (swimmer.level !== lastLevel) {
+          const level = document.createElement('div');
+          level.className = 'levelTitle';
+          level.textContent = swimmer.level;
+          listEl.appendChild(level);
+          lastLevel = swimmer.level;
+          lastGender = '';
         }
-
-        const gender = genderLabel(r.gender);
+        const gender = genderLabel(swimmer.gender);
         if (gender !== lastGender) {
-          const gt = document.createElement('div');
-          gt.className = 'groupTitle';
-          gt.textContent = gender;
-          listEl.appendChild(gt);
+          const heading = document.createElement('div');
+          heading.className = 'groupTitle';
+          heading.textContent = gender;
+          listEl.appendChild(heading);
           lastGender = gender;
         }
 
         const row = document.createElement('div');
         row.className = 'row';
-
         const name = document.createElement('div');
         name.className = 'name';
-        name.textContent = r.name;
-
-        const tag = document.createElement('div');
-        tag.className = 'tag';
-        tag.textContent = r.level;
-
-        // Create attendance status buttons
-        const attendanceDiv = document.createElement('div');
-        attendanceDiv.className = 'attendance-status';
-
-        const presentBtn = document.createElement('button');
-        presentBtn.className = 'status-btn present';
-        presentBtn.textContent = '✓';
-        presentBtn.title = 'Present';
-
-        const excusedBtn = document.createElement('button');
-        excusedBtn.className = 'status-btn excused';
-        excusedBtn.textContent = 'E';
-        excusedBtn.title = 'Excused';
-
-        const absentBtn = document.createElement('button');
-        absentBtn.className = 'status-btn absent';
-        absentBtn.textContent = '✗';
-        absentBtn.title = 'Absent';
-
-        const tardyBtn = document.createElement('button');
-        tardyBtn.className = 'status-btn tardy';
-        tardyBtn.textContent = 'T';
-        tardyBtn.title = 'Tardy';
-
-        function updateButtonStates() {
-          presentBtn.classList.toggle('active', r.status === 'Present');
-          excusedBtn.classList.toggle('active', r.status === 'Excused');
-          absentBtn.classList.toggle('active', r.status === 'Absent');
-          tardyBtn.classList.toggle('active', r.status === 'Tardy');
-        }
-
-        presentBtn.addEventListener('click', () => {
-          r.status = 'Present';
-          updateButtonStates();
+        name.textContent = swimmer.name;
+        const controls = document.createElement('div');
+        controls.className = 'attendance-status';
+        [
+          ['Present', '✓', 'present'],
+          ['Tardy', 'T', 'tardy'],
+          ['Excused', 'E', 'excused'],
+          ['Absent', '✗', 'absent'],
+        ].forEach(([status, label, className]) => {
+          const button = document.createElement('button');
+          button.className = `status-btn ${className}`;
+          button.textContent = label;
+          button.title = status;
+          button.classList.toggle('active', swimmer.status === status);
+          button.addEventListener('click', () => {
+            AttendanceEntryState.setStatus(entryState, swimmer.id, status);
+            renderList();
+            renderUnsaved();
+          });
+          controls.appendChild(button);
         });
-
-        excusedBtn.addEventListener('click', () => {
-          r.status = 'Excused';
-          updateButtonStates();
-        });
-
-        absentBtn.addEventListener('click', () => {
-          r.status = 'Absent';
-          updateButtonStates();
-        });
-
-        tardyBtn.addEventListener('click', () => {
-          r.status = 'Tardy';
-          updateButtonStates();
-        });
-
-        attendanceDiv.appendChild(presentBtn);
-        attendanceDiv.appendChild(excusedBtn);
-        attendanceDiv.appendChild(absentBtn);
-        attendanceDiv.appendChild(tardyBtn);
-
-        updateButtonStates();
-
         row.appendChild(name);
-        row.appendChild(tag);
-        row.appendChild(attendanceDiv);
+        row.appendChild(controls);
         listEl.appendChild(row);
       });
     }
 
-    function save() {
-      // Only save the squad currently in view, so taking JV attendance
-      // doesn't also write (default Present) records for Varsity, and
-      // vice versa, when the two squads practice separately.
-      const payload = visibleRoster().map(r => ({
-        id: r.id,
-        name: r.name,
-        level: r.level,
-        gender: r.gender,
-        status: r.status,
-      }));
-
-      google.script.run
-        .withSuccessHandler(() => showToast('Saved'))
-        .withFailureHandler(err => showToast('Save failed'))
-        .api_saveAttendance(state.date, payload);
+    function renderUnsaved() {
+      unsavedEl.textContent = AttendanceEntryState.hasUnsaved(entryState)
+        ? 'Unsaved changes for this date'
+        : '';
     }
 
-    // Events
+    function save() {
+      const payload = AttendanceEntryState.savePayload(entryState);
+      if (!payload.length) {
+        showToast('No changes to save');
+        return;
+      }
+      const saveDate = entryState.selectedDate;
+      saveBtn.disabled = true;
+      google.script.run
+        .withSuccessHandler(() => {
+          if (saveDate === entryState.selectedDate) {
+            AttendanceEntryState.markSaved(entryState, payload);
+            renderUnsaved();
+          }
+          saveBtn.disabled = false;
+          showToast(
+            `Saved ${payload.length} change${payload.length === 1 ? '' : 's'}`
+          );
+        })
+        .withFailureHandler(() => {
+          saveBtn.disabled = false;
+          showToast('Save failed');
+        })
+        .api_saveAttendance(saveDate, payload);
+    }
+
+    function loadDashboard() {
+      const requestId = ++dashboardRequestId;
+      dashboardContentEl.innerHTML =
+        '<div class="empty">Loading dashboard...</div>';
+      google.script.run
+        .withSuccessHandler(payload => {
+          if (requestId !== dashboardRequestId) return;
+          if (!dashboardStartEl.value && payload.daily.length)
+            dashboardStartEl.value = payload.startDate;
+          renderDashboard(payload);
+        })
+        .withFailureHandler(() => {
+          if (requestId !== dashboardRequestId) return;
+          dashboardContentEl.innerHTML =
+            '<div class="empty">Dashboard could not be loaded.</div>';
+        })
+        .api_getAttendanceDashboard(
+          dashboardStartEl.value,
+          dashboardEndEl.value,
+          dashboardSquadFilter
+        );
+    }
+
+    function formatRate(rate) {
+      return rate == null ? 'N/A' : `${Math.round(rate * 1000) / 10}%`;
+    }
+
+    function statusCounts(statuses) {
+      return (
+        `<span>P ${statuses.Present}</span><span>T ${statuses.Tardy}</span>` +
+        `<span>E ${statuses.Excused}</span><span>A ${statuses.Absent}</span>`
+      );
+    }
+
+    function appendSwimmerRow(container, swimmer) {
+      const row = document.createElement('div');
+      row.className = 'swimmer-row';
+      const heading = document.createElement('div');
+      heading.className = 'row-heading';
+      const name = document.createElement('span');
+      name.textContent = `${swimmer.name} - ${swimmer.level}`;
+      const rate = document.createElement('span');
+      rate.textContent = formatRate(swimmer.attendanceRate);
+      heading.appendChild(name);
+      heading.appendChild(rate);
+      const counts = document.createElement('div');
+      counts.className = 'status-counts';
+      counts.innerHTML = statusCounts(swimmer.statuses);
+      const missing = document.createElement('div');
+      missing.className = 'missing-label';
+      missing.textContent = `${swimmer.missing} missing`;
+      row.appendChild(heading);
+      row.appendChild(counts);
+      row.appendChild(missing);
+      container.appendChild(row);
+    }
+
+    function renderDashboard(payload) {
+      const duplicateNote = payload.duplicateRecords
+        ? `${payload.duplicateRecords} duplicate row(s) resolved using the newest timestamp. `
+        : '';
+      const unknownNote = payload.unknownSquadCount
+        ? `${payload.unknownSquadCount} active swimmer(s) have Unknown squad assignments. `
+        : '';
+      const unsavedNote = AttendanceEntryState.hasUnsaved(entryState)
+        ? 'Unsaved attendance changes are not included in these totals. '
+        : '';
+      dashboardContentEl.innerHTML = `
+        <div class="metrics">
+          <div class="metric"><strong>${payload.rosterCount}</strong><span>Swimmers</span></div>
+          <div class="metric"><strong>${formatRate(payload.totals.attendanceRate)}</strong><span>Provisional rate</span></div>
+          <div class="metric"><strong>${payload.totals.recorded}</strong><span>Recorded rows</span></div>
+          <div class="metric missing"><strong>${payload.totals.missing}</strong><span>Missing records</span></div>
+        </div>
+        <p class="policy">${payload.ratePolicy}</p>
+        <p class="diagnostic">${unsavedNote}${duplicateNote}${unknownNote}</p>
+        <section class="watch-section" aria-labelledby="watchTitle">
+          <h2 id="watchTitle" class="section-title">Watch list (${payload.watchList.length} at 90% or less)</h2>
+          <div id="watchRows"></div>
+        </section>
+        <h2 class="section-title">Daily attendance (${payload.daily.length} practice days)</h2>
+        <div id="dailyRows"></div>
+        <h2 class="section-title">Swimmer totals</h2>
+        <div id="swimmerRows"></div>`;
+
+      const watchRows = document.getElementById('watchRows');
+      if (!payload.watchList.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = payload.daily.length
+          ? 'No swimmers at or below 90%.'
+          : 'No attendance recorded for this period.';
+        watchRows.appendChild(empty);
+      }
+      payload.watchList.forEach(swimmer =>
+        appendSwimmerRow(watchRows, swimmer)
+      );
+
+      const dailyRows = document.getElementById('dailyRows');
+      payload.daily.forEach(day => {
+        const row = document.createElement('div');
+        row.className = 'daily-row';
+        row.innerHTML =
+          `<div class="row-heading"><span>${day.date}</span><span>${formatRate(day.attendanceRate)}</span></div>` +
+          `<div class="status-counts">${statusCounts(day.statuses)}</div>` +
+          `<div class="missing-label">${day.recorded ? `${day.missing} missing` : 'No attendance recorded for this squad'}</div>`;
+        dailyRows.appendChild(row);
+      });
+
+      const swimmerRows = document.getElementById('swimmerRows');
+      payload.swimmers.forEach(swimmer =>
+        appendSwimmerRow(swimmerRows, swimmer)
+      );
+    }
+
     dateEl.addEventListener('change', () => {
-      const d = dateEl.value;
-      if (!d) return;
-      load(d);
+      if (dateEl.value) load(dateEl.value);
     });
     saveBtn.addEventListener('click', save);
-
-    squadFilterEl.querySelectorAll('.squad-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
+    markPresentBtn.addEventListener('click', () => {
+      visibleRoster().forEach(swimmer =>
+        AttendanceEntryState.setStatus(entryState, swimmer.id, 'Present')
+      );
+      renderList();
+      renderUnsaved();
+    });
+    squadFilterEl.querySelectorAll('.squad-btn').forEach(button => {
+      button.addEventListener('click', () => {
         squadFilterEl
           .querySelectorAll('.squad-btn')
-          .forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        state.squadFilter = btn.dataset.squad;
+          .forEach(item => item.classList.remove('active'));
+        button.classList.add('active');
+        squadFilter = button.dataset.squad;
         renderList();
       });
     });
+    dashboardSquadFilterEl.querySelectorAll('.squad-btn').forEach(button => {
+      button.addEventListener('click', () => {
+        dashboardSquadFilterEl
+          .querySelectorAll('.squad-btn')
+          .forEach(item => item.classList.remove('active'));
+        button.classList.add('active');
+        dashboardSquadFilter = button.dataset.squad;
+        loadDashboard();
+      });
+    });
+    refreshDashboardBtn.addEventListener('click', loadDashboard);
+    document.querySelectorAll('.view-tab').forEach(button => {
+      button.addEventListener('click', () => {
+        document
+          .querySelectorAll('.view-tab')
+          .forEach(item => item.classList.toggle('active', item === button));
+        const dashboard = button.dataset.view === 'dashboard';
+        document.getElementById('entryView').hidden = dashboard;
+        document.getElementById('dashboardView').hidden = !dashboard;
+        if (dashboard) loadDashboard();
+      });
+    });
 
-    // Initial load
     load(dateEl.value);
   })();
 </script>

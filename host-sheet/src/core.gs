@@ -4915,6 +4915,9 @@ function refreshPRs() {
 }
 
 function createAttendanceSummary() {
+  throw new Error(
+    'Legacy Attendance Summary retired: use the host-sheet Refresh Attendance Dashboard Sheet command for Status-based attendance.'
+  );
   const ss = SpreadsheetApp.getActive();
   const name = SHEET_NAMES.ATTENDANCE_SUMMARY;
   let summary = ss.getSheetByName(name) || ss.insertSheet(name);
@@ -6134,7 +6137,6 @@ function addSwimmerWithPRs(payload) {
   const ss = SpreadsheetApp.getActive();
   const sw = mustSheet('Swimmers');
   const results = mustSheet('Results');
-  ensureSwimmersLevelColumn_();
 
   const name = String(payload.name || '').trim();
   if (!name) throw new Error('Name is required.');
@@ -6144,26 +6146,14 @@ function addSwimmerWithPRs(payload) {
   const date = payload.date ? new Date(payload.date) : new Date();
   const prs = payload.prs || {};
 
-  const last = sw.getLastRow();
-  let rowIdx = -1;
-  if (last >= 2) {
-    const names = sw
-      .getRange(2, 1, last - 1, 1)
-      .getValues()
-      .map(r => String(r[0] || ''));
-    rowIdx = names.findIndex(n => n === name);
-  }
-  const levelCol = findHeaderColumn_(sw, 'Level') || 4;
-  if (rowIdx >= 0) {
-    const r = 2 + rowIdx;
-    if (grad) sw.getRange(r, 2).setValue(grad);
-    if (gender) sw.getRange(r, 3).setValue(gender);
-    if (level) sw.getRange(r, levelCol).setValue(level);
-  } else {
-    sw.getRange(sw.getLastRow() + 1, 1, 1, 5).setValues([
-      [name, grad || '', gender || '', level || '', ''],
-    ]);
-  }
+  const swHeaders = sw
+    .getRange(1, 1, 1, sw.getLastColumn())
+    .getValues()[0]
+    .map(h => String(h || '').trim());
+  const streamlined = swHeaders.includes('Swimmer ID');
+  const added = streamlined
+    ? upsertStreamlinedSwimmer_(sw, swHeaders, name, grad, gender, level)
+    : upsertLegacySwimmer_(sw, name, grad, gender, level);
 
   const rows = [];
   const meetLabel = 'PR Baseline';
@@ -6185,10 +6175,13 @@ function addSwimmerWithPRs(payload) {
     const startRow = results.getLastRow() + 1;
     results.getRange(startRow, 1, rows.length, 8).setValues(rows);
   }
-  try {
-    setupValidations();
-  } catch (e) {
-    console.log('Failed to setup validations:', e.message);
+  // setupValidations points SwimmerNames at column A, which holds IDs in the streamlined layout.
+  if (!streamlined) {
+    try {
+      setupValidations();
+    } catch (e) {
+      console.log('Failed to setup validations:', e.message);
+    }
   }
   try {
     refreshPRs();
@@ -6196,7 +6189,69 @@ function addSwimmerWithPRs(payload) {
     console.log('Failed to refresh PRs:', e.message);
   }
 
-  return { added: rowIdx < 0, prCount: rows.length };
+  return { added, prCount: rows.length };
+}
+// Programmatic writes don't fire onEdit, so replicate handleRosterEdit_ side effects here.
+function upsertStreamlinedSwimmer_(sw, headers, name, grad, gender, level) {
+  const index = indexHeaders_(headers);
+  const values = sw.getDataRange().getValues();
+  const key = name.toLocaleLowerCase();
+  const rowIdx = values
+    .slice(1)
+    .findIndex(
+      r => String(r[index.Name] || '').trim().toLocaleLowerCase() === key
+    );
+  const row =
+    rowIdx >= 0 ? values[rowIdx + 1].slice() : headers.map(() => '');
+
+  row[index.Name] = rowIdx >= 0 ? row[index.Name] : name;
+  if (!String(row[index['Swimmer ID']] || '').trim())
+    row[index['Swimmer ID']] = Utilities.getUuid();
+  if (grad && index['Grad Year'] !== undefined) row[index['Grad Year']] = grad;
+  if (gender && index.Gender !== undefined)
+    row[index.Gender] = normalizeRosterGender_(gender);
+  if (level && index.Level !== undefined) {
+    row[index.Level] = level;
+    if (index[LEVEL_OVERRIDE_HEADER] !== undefined)
+      row[index[LEVEL_OVERRIDE_HEADER]] = normalizeLevelOverride_(level);
+  }
+  if (index.Active !== undefined) row[index.Active] = true;
+
+  const rowNumber = rowIdx >= 0 ? rowIdx + 2 : sw.getLastRow() + 1;
+  sw.getRange(rowNumber, 1, 1, row.length).setValues([row]);
+  if (rowIdx < 0 && index.Active !== undefined)
+    sw.getRange(rowNumber, index.Active + 1).insertCheckboxes();
+
+  const spreadsheet = sw.getParent();
+  assignBlankActiveSwimmersToJV_(spreadsheet);
+  applySquadRowColorsToSheet_(sw);
+  syncTryoutsFromRoster_();
+  refreshRelayAssignmentsIfConfigured_();
+  return rowIdx < 0;
+}
+function upsertLegacySwimmer_(sw, name, grad, gender, level) {
+  ensureSwimmersLevelColumn_();
+  const last = sw.getLastRow();
+  let rowIdx = -1;
+  if (last >= 2) {
+    const names = sw
+      .getRange(2, 1, last - 1, 1)
+      .getValues()
+      .map(r => String(r[0] || ''));
+    rowIdx = names.findIndex(n => n === name);
+  }
+  const levelCol = findHeaderColumn_(sw, 'Level') || 4;
+  if (rowIdx >= 0) {
+    const r = 2 + rowIdx;
+    if (grad) sw.getRange(r, 2).setValue(grad);
+    if (gender) sw.getRange(r, 3).setValue(gender);
+    if (level) sw.getRange(r, levelCol).setValue(level);
+  } else {
+    sw.getRange(sw.getLastRow() + 1, 1, 1, 5).setValues([
+      [name, grad || '', gender || '', level || '', ''],
+    ]);
+  }
+  return rowIdx < 0;
 }
 function parseTimeSerial_(s) {
   if (s == null) return null;

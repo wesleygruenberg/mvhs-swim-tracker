@@ -197,31 +197,212 @@
         display: none;
         font-size: 16px; /* Larger text */
       }
+      .view-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border-bottom: 1px solid #d8dee8;
+        background: #fff;
+      }
+      .view-tab {
+        border: 0;
+        border-radius: 0;
+        background: #fff;
+        color: #445064;
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .view-tab.active {
+        color: #102a43;
+        box-shadow: inset 0 -3px #d73535;
+      }
+      .view[hidden] {
+        display: none;
+      }
+      .secondary-btn {
+        width: 100%;
+        margin-top: 8px;
+        border-color: #9aa6b2;
+        background: #fff;
+        color: #243b53;
+        font-size: 14px;
+      }
+      .unsaved {
+        min-height: 18px;
+        margin-top: 6px;
+        color: #a33b20;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .dashboard-controls {
+        padding: 12px;
+        background: #f4f7fa;
+        border-bottom: 1px solid #d8dee8;
+      }
+      .date-range {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .date-field label {
+        display: block;
+        margin-bottom: 4px;
+        color: #52606d;
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .date-field input {
+        box-sizing: border-box;
+        width: 100%;
+      }
+      .dashboard-content {
+        padding: 12px;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .metric {
+        min-height: 64px;
+        padding: 10px;
+        border: 1px solid #d8dee8;
+        border-radius: 6px;
+        background: #fff;
+      }
+      .metric strong {
+        display: block;
+        font-size: 22px;
+        color: #102a43;
+      }
+      .metric span {
+        color: #627d98;
+        font-size: 12px;
+      }
+      .metric.missing {
+        border-color: #d73535;
+        background: #fff5f5;
+      }
+      .policy,
+      .diagnostic {
+        margin: 10px 0;
+        color: #52606d;
+        font-size: 12px;
+        line-height: 1.4;
+      }
+      .diagnostic {
+        color: #8a4b08;
+        font-weight: 700;
+      }
+      .section-title {
+        margin: 18px 0 8px;
+        color: #102a43;
+        font-size: 15px;
+      }
+      .watch-section {
+        margin: 16px -12px 0;
+        padding: 1px 12px 10px;
+        border-top: 2px solid #b42318;
+        background: #fff5f5;
+      }
+      .watch-section .section-title {
+        color: #9b1c16;
+      }
+      .watch-section .swimmer-row:last-child {
+        border-bottom: 0;
+      }
+      .daily-row,
+      .swimmer-row {
+        padding: 10px 0;
+        border-bottom: 1px solid #e6ebf0;
+      }
+      .row-heading {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+        font-weight: 700;
+      }
+      .row-heading span:first-child {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .row-heading span:last-child {
+        flex-shrink: 0;
+      }
+      .status-counts {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 4px;
+        color: #52606d;
+        font-size: 12px;
+      }
+      .missing-label {
+        margin-top: 6px;
+        color: #b42318;
+        font-size: 12px;
+        font-weight: 800;
+      }
     </style>
   </head>
   <body>
-    <div class="bar">
-      <div class="appTitle">Attendance</div>
-      <div class="controls">
-        <input id="date" type="date" value="<?= defaultDate ?>" />
-        <button id="saveBtn">Save</button>
-      </div>
-      <div class="squadFilter" id="squadFilter">
-        <button class="squad-btn active" data-squad="All">All</button>
-        <button class="squad-btn" data-squad="Varsity">Varsity</button>
-        <button class="squad-btn" data-squad="JV">JV</button>
-      </div>
-      <div class="legend">
-        <span class="legend-item present">✓ Present</span>
-        <span class="legend-item tardy">T Tardy</span>
-        <span class="legend-item excused">E Excused</span>
-        <span class="legend-item absent">✗ Absent</span>
-      </div>
-    </div>
+    <nav class="view-tabs" aria-label="Attendance views">
+      <button class="view-tab active" data-view="entry">Take Attendance</button>
+      <button class="view-tab" data-view="dashboard">Dashboard</button>
+    </nav>
 
-    <div id="list"></div>
+    <main id="entryView" class="view">
+      <div class="bar">
+        <div class="appTitle">Take Attendance</div>
+        <div class="controls">
+          <input id="date" type="date" value="<?= defaultDate ?>" />
+          <button id="saveBtn">Save</button>
+        </div>
+        <div class="squadFilter" id="squadFilter">
+          <button class="squad-btn active" data-squad="All">All</button>
+          <button class="squad-btn" data-squad="Varsity">Varsity</button>
+          <button class="squad-btn" data-squad="JV">JV</button>
+        </div>
+        <button id="markPresentBtn" class="secondary-btn">
+          Mark visible swimmers present
+        </button>
+        <div id="unsaved" class="unsaved"></div>
+        <div class="legend">
+          <span class="legend-item present">✓ Present</span>
+          <span class="legend-item tardy">T Tardy</span>
+          <span class="legend-item excused">E Excused</span>
+          <span class="legend-item absent">✗ Absent</span>
+        </div>
+      </div>
+
+      <div id="list"></div>
+    </main>
+
+    <main id="dashboardView" class="view" hidden>
+      <div class="dashboard-controls">
+        <div class="appTitle">Attendance Dashboard</div>
+        <div class="date-range">
+          <div class="date-field">
+            <label for="dashboardStart">Start</label>
+            <input id="dashboardStart" type="date" />
+          </div>
+          <div class="date-field">
+            <label for="dashboardEnd">End</label>
+            <input id="dashboardEnd" type="date" value="<?= defaultDate ?>" />
+          </div>
+        </div>
+        <div class="squadFilter" id="dashboardSquadFilter">
+          <button class="squad-btn active" data-squad="All">All</button>
+          <button class="squad-btn" data-squad="Varsity">Varsity</button>
+          <button class="squad-btn" data-squad="JV">JV</button>
+        </div>
+        <button id="refreshDashboardBtn" class="secondary-btn">
+          Refresh dashboard
+        </button>
+      </div>
+      <div id="dashboardContent" class="dashboard-content"></div>
+    </main>
     <div id="toast" class="toast"></div>
 
-    <?!= include('AttendanceUI.js') ?>
+    <?!= include('AttendanceState') ?> <?!= include('AttendanceUI.js') ?>
   </body>
 </html>

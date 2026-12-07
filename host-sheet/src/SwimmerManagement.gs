@@ -344,6 +344,156 @@ function swimmerMgmtFindColumn_(sheet, candidateHeaders) {
   return -1;
 }
 
+function propagateSwimmerNameChange_(spreadsheet, swimmerId, oldName, newName) {
+  const result = {
+    attendance: 0,
+    results: 0,
+    personalRecords: 0,
+    refreshedViews: [],
+    ambiguousSheets: [],
+  };
+  const id = String(swimmerId || '').trim();
+  const previous = String(oldName || '').trim();
+  const current = String(newName || '').trim();
+  if (!id || !previous || !current || previous === current) return result;
+
+  const roster = spreadsheet.getSheetByName(SWIMMER_MGMT.roster);
+  const rosterNameColumn = roster
+    ? swimmerMgmtFindColumn_(roster, ['Name'])
+    : -1;
+  const rosterIdColumn = roster
+    ? swimmerMgmtFindColumn_(roster, ['Swimmer ID', 'SwimmerID', 'ID'])
+    : -1;
+  let ambiguous = false;
+  if (roster && roster.getLastRow() > 1 && rosterNameColumn !== -1) {
+    const rosterValues = roster
+      .getRange(2, 1, roster.getLastRow() - 1, roster.getLastColumn())
+      .getValues();
+    const previousKey = previous.toLocaleLowerCase();
+    ambiguous = rosterValues.some(
+      row =>
+        String(row[rosterNameColumn] || '')
+          .trim()
+          .toLocaleLowerCase() === previousKey &&
+        (rosterIdColumn === -1 || String(row[rosterIdColumn] || '').trim() !== id)
+    );
+  }
+
+  result.attendance = swimmerMgmtUpdateNameReferences_(
+    spreadsheet.getSheetByName(SWIMMER_MGMT.attendance),
+    id,
+    previous,
+    current,
+    !ambiguous
+  );
+
+  ['Results', 'Personal Records'].forEach(sheetName => {
+    const sheet = spreadsheet.getSheetByName(sheetName);
+    if (ambiguous && sheet) {
+      const nameColumn = swimmerMgmtFindColumn_(sheet, [
+        'Swimmer',
+        'Name',
+        'Swimmer Name',
+      ]);
+      if (nameColumn !== -1) result.ambiguousSheets.push(sheetName);
+      return;
+    }
+    const updated = swimmerMgmtUpdateNameReferences_(
+      sheet,
+      id,
+      previous,
+      current,
+      true
+    );
+    if (sheetName === 'Results') result.results = updated;
+    else result.personalRecords = updated;
+  });
+
+  if (
+    typeof PR_PAGE_SHEET !== 'undefined' &&
+    spreadsheet.getSheetByName(PR_PAGE_SHEET) &&
+    typeof prPagePrepareSheet_ === 'function' &&
+    typeof prPageRefresh_ === 'function'
+  ) {
+    const page = prPagePrepareSheet_(spreadsheet);
+    prPageRefresh_(spreadsheet, page);
+    result.refreshedViews.push(PR_PAGE_SHEET);
+  }
+
+  if (
+    spreadsheet.getSheetByName('Roster Announcement') &&
+    typeof refreshRosterAnnouncementFromSwimmers_ === 'function'
+  ) {
+    refreshRosterAnnouncementFromSwimmers_(
+      spreadsheet,
+      roster.getDataRange().getValues()
+    );
+    result.refreshedViews.push('Roster Announcement');
+  }
+
+  if (
+    (spreadsheet.getSheetByName(STREAMLINED_ROSTER.rankings) ||
+      spreadsheet.getSheetByName(STREAMLINED_ROSTER.rankingsData)) &&
+    typeof buildLiveTryoutRankings_ === 'function'
+  ) {
+    buildLiveTryoutRankings_(spreadsheet);
+    result.refreshedViews.push('Tryout Rankings');
+  }
+
+  if (typeof setupValidations === 'function') {
+    try {
+      setupValidations();
+      result.refreshedViews.push('Swimmer dropdowns');
+    } catch (error) {
+      console.error('Swimmer dropdown refresh skipped:', error);
+    }
+  }
+
+  return result;
+}
+
+function swimmerMgmtUpdateNameReferences_(
+  sheet,
+  swimmerId,
+  oldName,
+  newName,
+  allowNameFallback
+) {
+  if (!sheet || sheet.getLastRow() < 2) return 0;
+  const nameColumn = swimmerMgmtFindColumn_(sheet, [
+    'Swimmer',
+    'Name',
+    'Swimmer Name',
+  ]);
+  if (nameColumn === -1) return 0;
+  const idColumn = swimmerMgmtFindColumn_(sheet, [
+    'Swimmer ID',
+    'SwimmerID',
+    'ID',
+  ]);
+  const values = sheet
+    .getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn())
+    .getValues();
+  const oldKey = String(oldName || '').trim().toLocaleLowerCase();
+  let updated = 0;
+  values.forEach(row => {
+    const matches =
+      idColumn !== -1
+        ? String(row[idColumn] || '').trim() === swimmerId
+        : allowNameFallback &&
+          String(row[nameColumn] || '').trim().toLocaleLowerCase() === oldKey;
+    if (!matches || String(row[nameColumn] || '').trim() === newName) return;
+    row[nameColumn] = newName;
+    updated++;
+  });
+  if (updated) {
+    sheet
+      .getRange(2, 1, values.length, sheet.getLastColumn())
+      .setValues(values);
+  }
+  return updated;
+}
+
 function swimmerMgmtDeleteRowsById_(sheet, id) {
   if (!sheet || sheet.getLastRow() < 2) return;
   const headerValues = sheet

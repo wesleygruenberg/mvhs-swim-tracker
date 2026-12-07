@@ -878,6 +878,13 @@ function handleRosterEdit_(event) {
     .getRange(1, 1, 1, roster.getLastColumn())
     .getValues()[0];
   const index = indexHeaders_(headers.map(value => String(value || '').trim()));
+  const nameOnlyEdit =
+    index.Name !== undefined &&
+    event.range.getNumRows() === 1 &&
+    event.range.getNumColumns() === 1 &&
+    event.range.getColumn() === index.Name + 1 &&
+    event.range.getRow() >= 2;
+  const oldName = nameOnlyEdit ? String(event.oldValue || '').trim() : '';
   if (
     index['Swimmer ID'] === undefined ||
     index.Active === undefined ||
@@ -910,7 +917,32 @@ function handleRosterEdit_(event) {
   assignBlankActiveSwimmersToJV_(roster.getParent());
   applySquadRowColorsToSheet_(roster);
   syncTryoutsFromRoster_();
-  refreshRelayAssignmentsIfConfigured_();
+
+  const editedRow = nameOnlyEdit ? rows[0] : null;
+  const newName = editedRow ? String(editedRow[index.Name] || '').trim() : '';
+  const swimmerId = editedRow
+    ? String(editedRow[index['Swimmer ID']] || '').trim()
+    : '';
+  if (nameOnlyEdit && swimmerId && newName && oldName && oldName !== newName) {
+    const renameResult = propagateSwimmerNameChange_(
+      roster.getParent(),
+      swimmerId,
+      oldName,
+      newName
+    );
+    if (typeof refreshRelayNamesFromRoster_ === 'function') {
+      renameResult.relay = refreshRelayNamesFromRoster_(roster.getParent(), {
+        oldName,
+        newName,
+        swimmerId,
+      });
+    }
+    console.log('Swimmer name propagation complete:', renameResult);
+  } else if (nameOnlyEdit && typeof refreshRelayNamesFromRoster_ === 'function') {
+    refreshRelayNamesFromRoster_(roster.getParent(), { swimmerId });
+  } else {
+    refreshRelayAssignmentsIfConfigured_();
+  }
 }
 
 function assignBlankActiveSwimmersToJV_(spreadsheet) {

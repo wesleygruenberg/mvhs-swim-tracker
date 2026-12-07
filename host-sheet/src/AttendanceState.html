@@ -1,0 +1,86 @@
+<script>
+  (function (root) {
+    function create(selectedDate) {
+      return {
+        selectedDate,
+        latestLoadId: 0,
+        roster: [],
+        draftsByDate: {},
+      };
+    }
+
+    function beginLoad(state, date) {
+      state.selectedDate = date;
+      state.latestLoadId += 1;
+      return { id: state.latestLoadId, date };
+    }
+
+    function applyLoad(state, token, payload) {
+      if (
+        token.id !== state.latestLoadId ||
+        token.date !== state.selectedDate ||
+        payload.date !== state.selectedDate
+      ) {
+        return false;
+      }
+      const drafts = state.draftsByDate[payload.date] || {};
+      state.roster = payload.roster.map(swimmer => ({
+        ...swimmer,
+        status: Object.prototype.hasOwnProperty.call(drafts, swimmer.id)
+          ? drafts[swimmer.id]
+          : swimmer.status,
+      }));
+      return true;
+    }
+
+    function setStatus(state, swimmerId, status) {
+      const swimmer = state.roster.find(item => item.id === swimmerId);
+      if (!swimmer) return false;
+      swimmer.status = status;
+      const drafts =
+        state.draftsByDate[state.selectedDate] ||
+        (state.draftsByDate[state.selectedDate] = {});
+      drafts[swimmerId] = status;
+      return true;
+    }
+
+    function savePayload(state) {
+      const drafts = state.draftsByDate[state.selectedDate] || {};
+      return state.roster
+        .filter(swimmer =>
+          Object.prototype.hasOwnProperty.call(drafts, swimmer.id)
+        )
+        .map(swimmer => ({
+          id: swimmer.id,
+          name: swimmer.name,
+          level: swimmer.level,
+          gender: swimmer.gender,
+          status: drafts[swimmer.id],
+        }));
+    }
+
+    function markSaved(state, payload) {
+      const drafts = state.draftsByDate[state.selectedDate] || {};
+      payload.forEach(swimmer => delete drafts[swimmer.id]);
+      if (!Object.keys(drafts).length)
+        delete state.draftsByDate[state.selectedDate];
+    }
+
+    function hasUnsaved(state, date) {
+      return (
+        Object.keys(state.draftsByDate[date || state.selectedDate] || {})
+          .length > 0
+      );
+    }
+
+    root.AttendanceEntryState = {
+      create,
+      beginLoad,
+      applyLoad,
+      setStatus,
+      savePayload,
+      markSaved,
+      hasUnsaved,
+    };
+  })(typeof globalThis === 'undefined' ? this : globalThis);
+</script>

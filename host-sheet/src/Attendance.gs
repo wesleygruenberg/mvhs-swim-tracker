@@ -25,11 +25,66 @@ const ATTEND_HEADERS = {
 
 const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Excused', 'Tardy'];
 
-const ATTENDANCE_SPREADSHEET_ID =
-  '1R6G07gN2gFJ7whc7s7eLIzeRKDU0uZIxZi3KhZD7huY';
+const ATTENDANCE_SPREADSHEET_ID_PROPERTY = 'ATTENDANCE_SPREADSHEET_ID';
+const ATTENDANCE_COACH_EMAILS_PROPERTY = 'ATTENDANCE_COACH_EMAILS';
+
+function parseAttendanceCoachEmails_(configuredEmails) {
+  return String(configuredEmails || '')
+    .split(/[\s,;]+/)
+    .map(email => email.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function getAttendanceCoachAccess_() {
+  const properties = PropertiesService.getScriptProperties();
+  const configuredEmails = properties.getProperty(
+    ATTENDANCE_COACH_EMAILS_PROPERTY
+  );
+  const email = String(Session.getActiveUser().getEmail() || '')
+    .trim()
+    .toLowerCase();
+  const allowedEmails = parseAttendanceCoachEmails_(configuredEmails);
+  if (!allowedEmails.length) {
+    return {
+      authorized: false,
+      email,
+      reason: `Missing script property ${ATTENDANCE_COACH_EMAILS_PROPERTY}.`,
+    };
+  }
+  if (!email) {
+    return {
+      authorized: false,
+      email,
+      reason: 'A signed-in Google account is required.',
+    };
+  }
+  if (!allowedEmails.includes(email)) {
+    return {
+      authorized: false,
+      email,
+      reason: `Google account ${email} is not authorized for attendance.`,
+    };
+  }
+  return { authorized: true, email, reason: '' };
+}
+
+function assertAttendanceCoachAccess_() {
+  const access = getAttendanceCoachAccess_();
+  if (!access.authorized) throw new Error(access.reason);
+  return access;
+}
 
 function getAttendanceSpreadsheet_() {
-  return SpreadsheetApp.openById(ATTENDANCE_SPREADSHEET_ID);
+  assertAttendanceCoachAccess_();
+  const spreadsheetId = PropertiesService.getScriptProperties().getProperty(
+    ATTENDANCE_SPREADSHEET_ID_PROPERTY
+  );
+  if (!spreadsheetId) {
+    throw new Error(
+      `Missing script property ${ATTENDANCE_SPREADSHEET_ID_PROPERTY}. Attendance access is disabled until a target spreadsheet is configured.`
+    );
+  }
+  return SpreadsheetApp.openById(spreadsheetId);
 }
 
 function getRosterSorted() {
@@ -63,6 +118,8 @@ function getRosterSorted() {
       r.gender = 'M';
     } else if (genderStr === 'FEMALE' || genderStr === 'F') {
       r.gender = 'F';
+    } else {
+      r.gender = 'Unknown';
     }
 
     // Normalize level (V -> Varsity, JV -> JV)
@@ -82,14 +139,14 @@ function getRosterSorted() {
   const validRows = rows.filter(
     x =>
       x.id &&
-      (x.gender === 'M' || x.gender === 'F') &&
+      (x.gender === 'M' || x.gender === 'F' || x.gender === 'Unknown') &&
       (x.level === 'Varsity' || x.level === 'JV' || x.level === 'Unknown') &&
       (idx[ROSTER_HEADERS.active] === undefined || toBool(x.active))
   );
 
   // Sorting: Varsity → JV; M → F; Name asc
   const levelOrder = { Varsity: 0, JV: 1, Unknown: 2 };
-  const genderOrder = { M: 0, F: 1 };
+  const genderOrder = { M: 0, F: 1, Unknown: 2 };
 
   validRows.sort((a, b) => {
     const lv = (levelOrder[a.level] ?? 99) - (levelOrder[b.level] ?? 99);
@@ -125,6 +182,196 @@ function getAttendanceForDate(yyyy_mm_dd) {
   });
 
   return Object.fromEntries(attendanceById);
+}
+
+function getAttendanceDashboard(startDate, endDate, level) {
+  const spreadsheet = getAttendanceSpreadsheet_();
+  const roster = getRosterSorted();
+  const attendanceSheet = ensureAttendanceHeader(
+    spreadsheet.getSheetByName(SHEET_NAMES_ATTENDANCE.attendance)
+  );
+  const values = attendanceSheet.getDataRange().getValues();
+  const index = indexMap(values.shift());
+  const records = values.map(row => ({
+    date: toDateString(val(row, index, ATTEND_HEADERS.date)),
+    id: String(val(row, index, ATTEND_HEADERS.id) || '').trim(),
+    status: strictAttendanceStatus_(val(row, index, ATTEND_HEADERS.status)),
+    timestamp: val(row, index, ATTEND_HEADERS.ts),
+  }));
+  return aggregateAttendanceDashboard_(
+    roster,
+    records,
+    startDate,
+    endDate,
+    level
+  );
+}
+
+function aggregateAttendanceDashboard_(
+  roster,
+  records,
+  startDate,
+  endDate,
+  level
+) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate || ''))
+    throw new Error('Invalid dashboard end date.');
+  const allRosterById = new Map(
+    roster.map(swimmer => [String(swimmer.id), swimmer])
+  );
+  const effectiveStartDate = startDate || records.reduce((earliest, record) => {
+    if (
+      /^\d{4}-\d{2}-\d{2}$/.test(record.date || '') &&
+      record.date <= endDate &&
+      record.status &&
+      allRosterById.has(String(record.id)) &&
+      record.date < earliest
+    )
+      return record.date;
+    return earliest;
+  }, endDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveStartDate))
+    throw new Error('Invalid dashboard start date.');
+  if (effectiveStartDate > endDate)
+    throw new Error('Dashboard start date must not follow the end date.');
+
+  const selectedLevel = ['All', 'Varsity', 'JV'].includes(level)
+    ? level
+    : 'All';
+  const selectedRoster = roster.filter(
+    swimmer => selectedLevel === 'All' || swimmer.level === selectedLevel
+  );
+  const rosterById = new Map(
+    selectedRoster.map(swimmer => [String(swimmer.id), swimmer])
+  );
+  const newestByKey = new Map();
+  const practiceDates = new Set();
+  let duplicateRecords = 0;
+  let invalidRecords = 0;
+  let unknownSwimmerRecords = 0;
+
+  records.forEach((record, rowIndex) => {
+    if (
+      !record.date ||
+      record.date < effectiveStartDate ||
+      record.date > endDate
+    )
+      return;
+    if (!record.id || !record.status) {
+      invalidRecords++;
+      return;
+    }
+    if (!allRosterById.has(String(record.id))) {
+      unknownSwimmerRecords++;
+      return;
+    }
+    practiceDates.add(record.date);
+    if (!rosterById.has(String(record.id))) return;
+    const key = `${record.date}::${record.id}`;
+    const timestamp = new Date(record.timestamp || 0).getTime();
+    const candidate = {
+      ...record,
+      timestampOrder: Number.isNaN(timestamp) ? 0 : timestamp,
+      rowIndex,
+    };
+    if (newestByKey.has(key)) duplicateRecords++;
+    const previous = newestByKey.get(key);
+    if (
+      !previous ||
+      candidate.timestampOrder > previous.timestampOrder ||
+      (candidate.timestampOrder === previous.timestampOrder &&
+        candidate.rowIndex > previous.rowIndex)
+    ) {
+      newestByKey.set(key, candidate);
+    }
+  });
+
+  const dates = Array.from(practiceDates).sort();
+  const statuses = () => ({ Present: 0, Tardy: 0, Excused: 0, Absent: 0 });
+  const dailyByDate = new Map(
+    dates.map(date => [
+      date,
+      {
+        date,
+        expected: selectedRoster.length,
+        recorded: 0,
+        missing: selectedRoster.length,
+        statuses: statuses(),
+      },
+    ])
+  );
+  const swimmerById = new Map(
+    selectedRoster.map(swimmer => [
+      String(swimmer.id),
+      {
+        id: swimmer.id,
+        name: swimmer.name,
+        level: swimmer.level,
+        gender: swimmer.gender,
+        recorded: 0,
+        missing: dates.length,
+        statuses: statuses(),
+      },
+    ])
+  );
+
+  newestByKey.forEach(record => {
+    const daily = dailyByDate.get(record.date);
+    const swimmer = swimmerById.get(String(record.id));
+    daily.recorded++;
+    daily.missing--;
+    daily.statuses[record.status]++;
+    swimmer.recorded++;
+    swimmer.missing--;
+    swimmer.statuses[record.status]++;
+  });
+
+  const withRate = item => ({
+    ...item,
+    attendanceRate: provisionalAttendanceRate_(item.statuses, item.recorded),
+  });
+  const daily = Array.from(dailyByDate.values()).map(withRate);
+  const swimmers = Array.from(swimmerById.values()).map(withRate);
+  const watchList = swimmers
+    .filter(swimmer => swimmer.attendanceRate !== null && swimmer.attendanceRate <= 0.9)
+    .sort(
+      (first, second) =>
+        first.attendanceRate - second.attendanceRate ||
+        first.name.localeCompare(second.name)
+    );
+  const totals = daily.reduce(
+    (result, day) => {
+      result.recorded += day.recorded;
+      result.missing += day.missing;
+      ATTENDANCE_STATUSES.forEach(status => {
+        result.statuses[status] += day.statuses[status];
+      });
+      return result;
+    },
+    { recorded: 0, missing: 0, statuses: statuses() }
+  );
+
+  return {
+    startDate: effectiveStartDate,
+    endDate,
+    level: selectedLevel,
+    rosterCount: selectedRoster.length,
+    unknownSquadCount: selectedRoster.filter(s => s.level === 'Unknown').length,
+    duplicateRecords,
+    invalidRecords,
+    unknownSwimmerRecords,
+    totals: withRate(totals),
+    daily,
+    swimmers,
+    watchList,
+    ratePolicy:
+      'Practice days have recorded attendance. Provisional rate: (Present + Tardy + Excused) / recorded rows; missing records are excluded.',
+  };
+}
+
+function provisionalAttendanceRate_(statuses, recorded) {
+  if (!recorded) return null;
+  return (statuses.Present + statuses.Tardy + statuses.Excused) / recorded;
 }
 
 function upsertAttendance(
@@ -398,12 +645,17 @@ function getRosterByName_(roster) {
 }
 
 function normalizeAttendanceStatus_(status) {
+  return strictAttendanceStatus_(status) || 'Absent';
+}
+
+function strictAttendanceStatus_(status) {
   const value = String(status || '')
     .trim()
     .toLowerCase();
+  if (value === 'unexcused' || value === 'unexcused absence') return 'Absent';
   return (
     ATTENDANCE_STATUSES.find(candidate => candidate.toLowerCase() === value) ||
-    'Absent'
+    null
   );
 }
 
@@ -447,7 +699,7 @@ function api_getRosterAndAttendance(yyyy_mm_dd) {
     name: r.name,
     level: r.level,
     gender: r.gender,
-    status: attendanceById[r.id] || 'Present',
+    status: attendanceById[r.id] || null,
   }));
   return { date: yyyy_mm_dd, roster: merged };
 }
@@ -457,4 +709,58 @@ function api_saveAttendance(
   attendanceList /* [{id, name, status, level, gender}] */
 ) {
   return upsertAttendance(yyyy_mm_dd, attendanceList);
+}
+
+function api_getAttendanceDashboard(startDate, endDate, level) {
+  return getAttendanceDashboard(startDate, endDate, level);
+}
+
+function refreshAttendanceDashboardSheet() {
+  const spreadsheet = getAttendanceSpreadsheet_();
+  const attendance = spreadsheet.getSheetByName(
+    SHEET_NAMES_ATTENDANCE.attendance
+  );
+  if (!attendance || attendance.getLastRow() < 2)
+    throw new Error('No attendance records are available.');
+
+  const dates = attendance
+    .getRange(2, 1, attendance.getLastRow() - 1, 1)
+    .getValues()
+    .flat()
+    .map(toDateString)
+    .filter(Boolean)
+    .sort();
+  const dashboard = getAttendanceDashboard(dates[0], dates[dates.length - 1], 'All');
+  const name = 'Attendance Dashboard';
+  const sheet = spreadsheet.getSheetByName(name) || spreadsheet.insertSheet(name);
+  sheet.clear();
+  sheet.getRange('A1').setValue('Attendance Dashboard').setFontSize(16).setFontWeight('bold');
+  sheet.getRange('A2').setValue(dashboard.ratePolicy);
+  sheet.getRange('A4:I4').setValues([[
+    'Date',
+    'Present',
+    'Tardy',
+    'Excused',
+    'Absent',
+    'Recorded',
+    'Missing',
+    'Expected',
+    'Provisional Rate',
+  ]]).setFontWeight('bold');
+  const rows = dashboard.daily.map(day => [
+    day.date,
+    day.statuses.Present,
+    day.statuses.Tardy,
+    day.statuses.Excused,
+    day.statuses.Absent,
+    day.recorded,
+    day.missing,
+    day.expected,
+    day.attendanceRate,
+  ]);
+  if (rows.length) sheet.getRange(5, 1, rows.length, rows[0].length).setValues(rows);
+  sheet.getRange(5, 9, Math.max(rows.length, 1), 1).setNumberFormat('0.0%');
+  sheet.setFrozenRows(4);
+  sheet.autoResizeColumns(1, 9);
+  return { ok: true, rows: rows.length };
 }
